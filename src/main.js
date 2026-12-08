@@ -478,7 +478,7 @@ async function addFiles(files, forced) {
 }
 
 async function loadSample(dir) {
-  const base = `/samples/${dir}/`;
+  const base = `${import.meta.env.BASE_URL}samples/${dir}/`;
   const files = { color: 'color.jpg', depth: 'depth.png', normals: 'normals.png', segments: 'segments.png',
     background: 'background.jpg', bgdepth: 'bgdepth.png' };
   for (const t of TYPES) setMap(t, null);
