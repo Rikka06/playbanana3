@@ -38,8 +38,9 @@
         <select id="detail">
           <option value="320">Low</option>
           <option value="512">Medium</option>
-          <option value="720" selected>High</option>
-          <option value="1024">Very high</option>
+          <option value="720">High</option>
+          <option value="1024" selected>Very high</option>
+          <option value="1440">Ultra</option>
         </select>
       </label>
       <label class="row"><span>Point size</span><input id="psize" type="range" min="0.5" max="4" step="0.1" value="1.6"></label>
@@ -53,18 +54,18 @@
       <label class="row"><span>Depth encoding</span>
         <select id="encoding">
           <option value="auto" selected>Auto</option>
-          <option value="rainbow">Rainbow (NB3)</option>
+          <option value="rainbow">Rainbow, metric (NB3)</option>
           <option value="gray-near">Gray, white = near</option>
           <option value="gray-far">Gray, white = far</option>
         </select>
       </label>
-      <label class="check"><input id="auto" type="checkbox" checked> Fit depth range to the normals</label>
-      <label class="row"><span>Depth range <b id="rangeV"></b></span><input id="range" type="range" min="2" max="120" step="0.1" value="25"></label>
-      <label class="row"><span>Depth curve</span>
+      <label class="check"><input id="shiftFix" type="checkbox" checked> Correct depth offset with normals</label>
+      <label class="row"><span>Gray depth range <b id="rangeV"></b></span><input id="range" type="range" min="2" max="120" step="0.1" value="25"></label>
+      <label class="row"><span>Gray depth curve</span>
         <select id="curve"><option value="log" selected>Logarithmic</option><option value="linear">Linear</option></select>
       </label>
       <label class="row"><span>Field of view <b id="fovV"></b></span><input id="fov" type="range" min="20" max="110" step="1" value="60"></label>
-      <label class="row"><span>Edge cut <b id="edgeV"></b></span><input id="edge" type="range" min="0.02" max="0.6" step="0.01" value="0.14"></label>
+      <label class="row"><span>Edge cut <b id="edgeV"></b></span><input id="edge" type="range" min="0.02" max="0.6" step="0.01" value="0.08"></label>
       <label class="row"><span>Refine with normals</span><input id="refine" type="range" min="0" max="1" step="0.05" value="0.7"></label>
       <label class="row"><span>Smoothing</span><input id="smooth" type="range" min="0" max="5" step="1" value="2"></label>
       <label class="row"><span>Sky</span>
@@ -75,6 +76,8 @@
     <section>
       <h2>Light</h2>
       <label class="row"><span>Relight</span><input id="relight" type="range" min="0" max="1" step="0.01" value="0"></label>
+      <label class="row"><span>Shadows</span><input id="shadow" type="range" min="0" max="1" step="0.05" value="0.7"></label>
+      <label class="row"><span>Specular</span><input id="spec" type="range" min="0" max="1.5" step="0.05" value="0.35"></label>
       <label class="row"><span>Sun strength</span><input id="sun" type="range" min="0" max="2" step="0.05" value="1"></label>
       <label class="row"><span>Sun angle</span><input id="langle" type="range" min="-180" max="180" step="1" value="40"></label>
       <div id="lights" class="lights"></div>

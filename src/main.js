@@ -1,12 +1,13 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { TransformControls } from 'three/addons/controls/TransformControls.js';
-import { TYPES, loadImage, rasterize, classify, decodeDepth, smoothDepth, normalGradients, findBreaks, refineWithNormals, fitBackground, calibrate, NORMAL_X } from './maps.js';
+import { TYPES, loadImage, rasterize, classify, decodeDepth, smoothDepth, normalGradients, findBreaks, refineWithNormals, fitBackground, NORMAL_X, wToMetres, metresToW, estimateShift } from './maps.js';
 
 const $ = id => document.getElementById(id);
 const SAMPLES = {
   'Kyoto alley': 'alley', 'Library': 'library', 'Greenhouse': 'greenhouse', 'Spaceship': 'spaceship',
   'Souk': 'souk', 'Attic studio': 'attic',
+  'Ice cave': 'icecave', 'Wine cellar': 'cellar', 'Yurt': 'yurt', 'Observatory': 'observatory', 'Round cottage': 'cottage',
 };
 const LABEL = { color: 'Color', depth: 'Depth', normals: 'Normals', segments: 'Segments',
   background: 'Background', bgdepth: 'Background depth' };
@@ -14,9 +15,9 @@ const LABEL = { color: 'Color', depth: 'Depth', normals: 'Normals', segments: 'S
 // ---------- state ----------
 const maps = { color: null, depth: null, normals: null, segments: null, background: null, bgdepth: null }; // {img, url}
 const P = {
-  mode: 0, surface: 'mesh', detail: 720, psize: 1.6, isolate: false, sway: true,
-  encoding: 'auto', range: 25, curve: 'log', fov: 60, edge: 0.14, smooth: 2, sky: 'backdrop',
-  relight: 0, langle: 40, sun: 1, refine: 0.7, showFg: true, auto: true,
+  mode: 0, surface: 'mesh', detail: 1024, psize: 1.6, isolate: false, sway: true,
+  encoding: 'auto', range: 25, curve: 'log', fov: 60, edge: 0.08, smooth: 2, sky: 'backdrop',
+  relight: 0, langle: 40, sun: 1, shadow: 0.7, spec: 0.35, refine: 0.7, showFg: true, shiftFix: true,
 };
 
 // ---------- three ----------
@@ -38,16 +39,17 @@ const uniforms = {
   uLCount: { value: 0 }, uLRange: { value: 1 },
   uLPos: { value: Array.from({ length: 8 }, () => new THREE.Vector3()) },
   uLCol: { value: Array.from({ length: 8 }, () => new THREE.Vector3()) },
+  // shadows are ray-marched against the scene's own depth map, seen from the original camera
+  uDepth: { value: null }, uDSize: { value: new THREE.Vector2(1, 1) }, uF: { value: 1 },
+  uShadow: { value: 0.7 }, uSpec: { value: 0.35 }, uReach: { value: 5 },
 };
 const material = new THREE.ShaderMaterial({
   uniforms, side: THREE.DoubleSide,
   vertexShader: /* glsl */`
     attribute vec3 aColor; attribute vec3 aSeg; attribute vec3 aNormal;
     attribute float aU; attribute float aSize;
-    uniform int uMode; uniform float uPointScale, uPxPerUnit, uRelight, uIsolate, uHasSeg;
-    uniform vec3 uLight; uniform float uSun;
-    uniform int uLCount; uniform float uLRange; uniform vec3 uLPos[8]; uniform vec3 uLCol[8];
-    varying vec3 vCol; varying float vHide;
+    uniform int uMode; uniform float uPointScale, uPxPerUnit, uIsolate, uHasSeg;
+    varying vec3 vBase; varying vec3 vN; varying vec3 vPos; varying float vHide; varying float vLit;
     vec3 rainbow(float t) {
       float h = clamp(t, 0.0, 1.0) * 0.83;
       vec3 c = clamp(abs(mod(h * 6.0 + vec3(0.0, 4.0, 2.0), 6.0) - 3.0) - 1.0, 0.0, 1.0);
@@ -59,24 +61,72 @@ const material = new THREE.ShaderMaterial({
       if (uMode == 1) base = rainbow(aU);
       else if (uMode == 2) base = aNormal * 0.5 + 0.5;
       else if (uMode == 3) base = uHasSeg > 0.5 ? mix(aColor * 0.3, mix(aColor, aSeg, 0.7), segOn) : aColor;
-      vec3 n = normalize(aNormal);
-      vec3 light = vec3(0.3 + 1.25 * uSun * max(dot(n, uLight), 0.0)) - vec3(0.3) * (1.0 - uSun) * 0.6;
-      for (int i = 0; i < 8; i++) {
-        if (i >= uLCount) break;
-        vec3 d = uLPos[i] - position;
-        float r = length(d) / uLRange;
-        light += uLCol[i] * max(dot(n, normalize(d)), 0.0) / (1.0 + r * r);
-      }
-      vec3 lit = base * light;
-      vCol = (uMode == 0 || uMode == 3) ? mix(base, lit, uRelight) : base;
+      vBase = base; vN = aNormal; vPos = position;
+      vLit = (uMode == 0 || uMode == 3) ? 1.0 : 0.0;
       vHide = uIsolate * uHasSeg * (1.0 - segOn);
       vec4 mv = modelViewMatrix * vec4(position, 1.0);
       gl_Position = projectionMatrix * mv;
       gl_PointSize = max(1.0, aSize * uPointScale * uPxPerUnit / max(0.001, -mv.z));
     }`,
   fragmentShader: /* glsl */`
-    varying vec3 vCol; varying float vHide;
-    void main() { if (vHide > 0.01) discard; gl_FragColor = vec4(vCol, 1.0); }`,
+    uniform vec3 uLight; uniform float uSun, uRelight, uShadow, uSpec, uReach, uF, uLRange;
+    uniform int uLCount; uniform vec3 uLPos[8]; uniform vec3 uLCol[8];
+    uniform sampler2D uDepth; uniform vec2 uDSize;
+    varying vec3 vBase; varying vec3 vN; varying vec3 vPos; varying float vHide; varying float vLit;
+
+    // March from the surface towards the light. Each step is projected back into the
+    // original photo; if the depth map says something sits in front of that step
+    // (within a plausible thickness), the light is blocked.
+    float shadow(vec3 P, vec3 toLight, float jitter) {
+      if (uShadow <= 0.0) return 1.0;
+      float occ = 0.0;
+      for (int i = 0; i < 24; i++) {
+        float t = (float(i) + 0.6 + jitter) / 24.0;
+        vec3 S = P + toLight * t;
+        float zs = -S.z;
+        if (zs < 0.02) continue;
+        vec2 uv = (vec2(S.x, -S.y) / zs * uF + uDSize * 0.5) / uDSize;
+        if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) continue;
+        float d = texture2D(uDepth, uv).r;
+        if (d <= 0.0) continue;
+        float behind = zs - d;
+        float lo = 0.025 * d, hi = 0.10 * d + 0.25;
+        if (behind > lo && behind < hi) occ = max(occ, smoothstep(lo, lo * 2.5, behind));
+      }
+      return 1.0 - uShadow * occ;
+    }
+
+    void main() {
+      if (vHide > 0.01) discard;
+      vec3 col = vBase;
+      if (vLit > 0.5 && uRelight > 0.0) {
+        vec3 n = normalize(vN);
+        vec3 V = normalize(cameraPosition - vPos);
+        float jit = fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453);
+        vec3 diff = vec3(0.3 - 0.18 * (1.0 - min(uSun, 1.0)));
+        vec3 spec = vec3(0.0);
+        if (uSun > 0.0) {
+          float nd = max(dot(n, uLight), 0.0);
+          float sh = nd > 0.0 ? shadow(vPos, uLight * uReach, jit) : 1.0;
+          diff += 1.25 * uSun * nd * sh;
+          spec += uSun * sh * step(0.001, nd) * pow(max(dot(n, normalize(uLight + V)), 0.0), 40.0);
+        }
+        for (int i = 0; i < 8; i++) {
+          if (i >= uLCount) break;
+          vec3 d = uLPos[i] - vPos;
+          float dist = length(d), r = dist / uLRange;
+          vec3 L = d / max(dist, 1e-5);
+          float nd = max(dot(n, L), 0.0);
+          if (nd <= 0.0) continue;
+          float att = 1.0 / (1.0 + r * r);
+          float sh = shadow(vPos, d, jit);
+          diff += uLCol[i] * nd * att * sh;
+          spec += uLCol[i] * att * sh * pow(max(dot(n, normalize(L + V)), 0.0), 40.0);
+        }
+        col = mix(vBase, vBase * diff + spec * uSpec, uRelight);
+      }
+      gl_FragColor = vec4(col, 1.0);
+    }`,
 });
 
 let sceneScale = 5, home = null;
@@ -93,7 +143,7 @@ new ResizeObserver(resize).observe(canvas.parentElement);
 // ---------- geometry ----------
 // Turn one depth layer into a point set and a triangle surface.
 function makeLayer(o) {
-  const { W, H, L, f, logR, include, breaks } = o, N = W * H;
+  const { W, H, L, f, logR, include, breaks, metric } = o, N = W * H;
   const { bR, bD } = breaks;
   // a pixel cut off from both neighbours along an axis is a stray blend of near and far
   const index = new Int32Array(N).fill(-1);
@@ -117,7 +167,7 @@ function makeLayer(o) {
     pos[i3 + 1] = -(y + 0.5 - H / 2) / f * d;
     pos[i3 + 2] = -d;
     size[i] = d / f;
-    uA[i] = L[p] / logR;
+    uA[i] = metric ? metresToW(d) * 1.17 : L[p] / logR;
     const alt = o.altMask && o.altMask[p];
     const c = alt ? o.altColor : o.color;
     if (c) { cA[i3] = c[p4]; cA[i3 + 1] = c[p4 + 1]; cA[i3 + 2] = c[p4 + 2]; }
@@ -189,32 +239,42 @@ function build(keepView) {
   const f = (W / 2) / Math.tan(THREE.MathUtils.degToRad(P.fov) / 2);
   const g = nor && dep ? normalGradients(nor, W, H, f) : null;
 
-  // let the normals set the depth range
   let fitNote = '';
-  if (P.auto && D && g && P.curve === 'log') {
-    const c = calibrate(D.u, g, W, H);
-    if (c) {
-      P.range = Math.min(120, Math.max(2, Math.round(Math.exp(c.logR) * 10) / 10));
-      $('range').value = P.range; $('rangeV').textContent = `1 : ${P.range}`;
-      fitNote = ` · depth range fitted to normals (agreement ${Math.round(c.corr * 100)}%)`;
-    }
-  }
-  // the edge-cut threshold is a fraction of the scene's depth span, so it keeps
-  // meaning the same thing when the depth range changes
-  const logR = Math.log(P.range), T = Math.log(1 + P.edge) * logR / Math.log(25);
+  // rainbow maps decode straight to metres; gray maps have no scale, so the
+  // depth range and curve controls apply to those only
+  const metric = encoding === 'rainbow';
+  const logR = Math.log(P.range), T = Math.log(1 + P.edge) * (metric ? 1 : logR / Math.log(25));
 
   const toLog = ({ u }) => {
     let uMax = 0;
     for (let p = 0; p < N; p++) if (isFinite(u[p]) && u[p] > uMax) uMax = u[p];
     const L = new Float32Array(N);
+    const skyL = metric ? Math.log(Math.max(0.05, wToMetres(uMax)) * 1.4) : 0;
     for (let p = 0; p < N; p++) {
       let v = u[p];
+      if (metric) {
+        L[p] = v === Infinity ? (P.sky === 'backdrop' ? skyL : NaN) : v !== v ? NaN : Math.log(Math.max(0.05, wToMetres(v)));
+        continue;
+      }
       if (v === Infinity) v = P.sky === 'backdrop' ? uMax + 0.12 : NaN;
       L[p] = v !== v ? NaN : (P.curve === 'log' ? logR * v : Math.log(1 + v * (P.range - 1)));
     }
     return L;
   };
   let L = D ? toLog(D) : new Float32Array(N).fill(logR * 0.5);
+
+  // correct the depth map's offset so its slopes agree with the normals
+  let shift = 0;
+  if (metric && g && P.shiftFix) {
+    const c = estimateShift(L, g, W, H);
+    if (c) {
+      let zMin = Infinity;
+      for (let p = 0; p < N; p++) if (L[p] === L[p] && L[p] < zMin) zMin = L[p];
+      shift = Math.max(0.1 - Math.exp(zMin), Math.min(10, c.shift)); // never push anything behind the camera
+      for (let p = 0; p < N; p++) if (L[p] === L[p]) L[p] = Math.log(Math.exp(L[p]) + shift);
+      fitNote = ` · depth offset ${shift >= 0 ? '+' : ''}${shift.toFixed(1)} m from normals`;
+    }
+  }
 
   // normals sharpen the depth and tell real breaks from steep but continuous surfaces
   const refined = g && P.refine > 0;
@@ -223,17 +283,17 @@ function build(keepView) {
   const shown = col || dep || nor || seg || bcol;
   let note = '';
   if (bcol && bdep && dep) {
-    const B = fitBackground(L, toLog(decode(bdep)), col, bcol, W, H);
+    const B = fitBackground(L, toLog(decode(bdep)).map(v => v === v ? Math.log(Math.max(0.05, Math.exp(v) + shift)) : v), col, bcol, W, H);
     // background: the scene itself where nothing is in front, the filled-in layer elsewhere
     const gb = g ? { gx: Float32Array.from(g.gx), gy: Float32Array.from(g.gy) } : null;
     if (gb) for (let p = 0; p < N; p++) if (B.mask[p]) { gb.gx[p] = 0; gb.gy[p] = 0; }
-    const bg = makeLayer({ W, H, L: B.Lbg, f, logR, color: shown, altColor: bcol, altMask: B.mask, nor, seg,
+    const bg = makeLayer({ W, H, L: B.Lbg, f, logR, metric, color: shown, altColor: bcol, altMask: B.mask, nor, seg,
       breaks: findBreaks(B.Lbg, W, H, gb, T) });
-    const fg = makeLayer({ W, H, L, f, logR, include: B.raw, color: shown, nor, seg, breaks: findBreaks(L, W, H, g, T) });
+    const fg = makeLayer({ W, H, L, f, logR, metric, include: B.raw, color: shown, nor, seg, breaks: findBreaks(L, W, H, g, T) });
     layers.push({ ...bg, role: 'bg' }, { ...fg, role: 'fg' });
     note = ` · background fills ${Math.round(B.covered * 100)}% behind objects`;
   } else {
-    layers.push({ ...makeLayer({ W, H, L, f, logR, color: shown, nor, seg, breaks: findBreaks(L, W, H, g, T) }), role: 'all' });
+    layers.push({ ...makeLayer({ W, H, L, f, logR, metric, color: shown, nor, seg, breaks: findBreaks(L, W, H, g, T) }), role: 'all' });
     if (bcol || bdep) note = ' · background needs both its picture and its depth';
   }
   for (const l of layers) scene.add(l.points, l.surface);
@@ -255,12 +315,20 @@ function build(keepView) {
   if (!keepView) resetView();
 
   uniforms.uHasSeg.value = seg ? 1 : 0;
+  // depth as seen from the original camera, for shadow marching
+  const zTex = new Float32Array(N);
+  for (let p = 0; p < N; p++) zTex[p] = L[p] === L[p] ? Math.exp(L[p]) : 0;
+  if (uniforms.uDepth.value) uniforms.uDepth.value.dispose();
+  const tex = new THREE.DataTexture(zTex, W, H, THREE.RedFormat, THREE.FloatType);
+  tex.minFilter = tex.magFilter = THREE.NearestFilter; tex.needsUpdate = true;
+  uniforms.uDepth.value = tex; uniforms.uDSize.value.set(W, H); uniforms.uF.value = f;
+  uniforms.uReach.value = zMed * 1.5;
   applyView();
   const count = layers.reduce((a, l) => a + l.count, 0), tris = layers.reduce((a, l) => a + l.tris, 0);
   const ms = Math.round(performance.now() - t0);
   $('stats').textContent =
     `${count.toLocaleString()} points · ${tris.toLocaleString()} triangles · ${W}×${H} · ` +
-    `${encoding === 'none' ? 'no depth map yet, flat sheet' : encoding + ' depth'} · ` +
+    `${encoding === 'none' ? 'no depth map yet, flat sheet' : metric ? 'metric depth ' + zs[0].toFixed(1) + '–' + zs[zs.length - 1].toFixed(0) + ' m' : encoding + ' depth'} · ` +
     `${nor ? (refined ? 'refined with normals' : 'map normals') : 'derived normals'}${fitNote}${note} · ${ms} ms`;
   window.__cloud = { count, triangles: tris, W, H, encoding, zMed, layers: layers.map(l => l.role), refined };
 }
@@ -275,6 +343,8 @@ function applyView() {
   uniforms.uPointScale.value = P.psize;
   uniforms.uRelight.value = P.relight;
   uniforms.uSun.value = P.sun;
+  uniforms.uShadow.value = P.shadow;
+  uniforms.uSpec.value = P.spec;
   syncLights();
   uniforms.uIsolate.value = P.isolate ? 1 : 0;
   const a = THREE.MathUtils.degToRad(P.langle);
@@ -286,7 +356,7 @@ function resetView() {
   camera.position.copy(home.pos);
   controls.target.copy(home.target);
   controls.update();
-  swayT = 0; swaying = P.sway;
+  swayT = 0; swayOff.set(0, 0, 0);
 }
 
 // ---------- lights ----------
@@ -378,7 +448,7 @@ scene.add(gizmo3d.getHelper());
   }
   drop.forEach(m => t.remove(m));
 }
-gizmo3d.addEventListener('dragging-changed', e => { controls.enabled = !e.value; if (e.value) swaying = false; });
+gizmo3d.addEventListener('dragging-changed', e => { controls.enabled = !e.value; interacting = e.value; });
 gizmo3d.addEventListener('change', () => { if (gizmo3d.object) syncLights(); });
 function attachGizmo() {
   if (selected >= 0 && lights[selected]) gizmo3d.attach(lights[selected].gizmo); else gizmo3d.detach();
@@ -408,7 +478,10 @@ canvas.addEventListener('pointerdown', e => {
 
 // ---------- animation ----------
 let swaying = true, swayT = 0, last = performance.now();
-controls.addEventListener('start', () => { swaying = false; });
+let interacting = false, swayAmt = 0;
+const swayOff = new THREE.Vector3(), swayUp = new THREE.Vector3();
+controls.addEventListener('start', () => { interacting = true; });
+controls.addEventListener('end', () => { interacting = false; });
 const keys = new Set();
 addEventListener('keydown', e => { if (!/INPUT|SELECT/.test(e.target.tagName)) keys.add(e.key.toLowerCase()); });
 addEventListener('keyup', e => keys.delete(e.key.toLowerCase()));
@@ -431,16 +504,23 @@ function frame(now) {
       camera.position.add(move); controls.target.add(move); swaying = false;
     }
   }
-  if (swaying && home) {
-    swayT += dt;
-    const r = home.pos.distanceTo(home.target);
-    const ax = Math.sin(swayT * 0.7) * 0.16, ay = Math.sin(swayT * 0.45) * 0.05;
-    camera.position.set(
-      home.target.x + Math.sin(ax) * r,
-      home.target.y + Math.sin(ay) * r,
-      home.target.z + Math.cos(ax) * Math.cos(ay) * r);
-  }
+  // Sway is a small offset laid on top of wherever the user has put the camera,
+  // so it carries on after orbiting, panning, zooming or flying. It eases out
+  // while the mouse is held and back in on release.
+  camera.position.sub(swayOff);
   controls.update();
+  swayAmt += ((P.sway && !interacting ? 1 : 0) - swayAmt) * Math.min(1, dt * 3);
+  if (swayAmt > 0.001 && home) {
+    swayT += dt;
+    const r = camera.position.distanceTo(controls.target);
+    camera.getWorldDirection(fwd);
+    right.crossVectors(fwd, camera.up).normalize();
+    swayUp.crossVectors(right, fwd);
+    swayOff.copy(right).multiplyScalar(Math.sin(swayT * 0.7) * 0.16 * r * swayAmt)
+      .addScaledVector(swayUp, Math.sin(swayT * 0.45) * 0.05 * r * swayAmt);
+  } else swayOff.set(0, 0, 0);
+  camera.position.add(swayOff);
+  camera.lookAt(controls.target);
   renderer.render(scene, camera);
   requestAnimationFrame(frame);
 }
@@ -568,13 +648,13 @@ bind('smooth', 'smooth', Number, true);
 bind('sky', 'sky', String, true);
 bind('refine', 'refine', Number, true);
 bind('showFg', 'showFg', null, false);
-bind('auto', 'auto', null, true);
-// moving the range or lens by hand takes over from the automatic fit
-for (const id of ['range']) $(id).addEventListener('input', () => { P.auto = false; $('auto').checked = false; });
+bind('shiftFix', 'shiftFix', null, true);
 bind('relight', 'relight', Number, false);
 bind('langle', 'langle', Number, false);
 bind('sun', 'sun', Number, false);
-$('sway').addEventListener('change', e => { P.sway = e.target.checked; if (P.sway) resetView(); else swaying = false; });
+bind('shadow', 'shadow', Number, false);
+bind('spec', 'spec', Number, false);
+$('sway').addEventListener('change', e => { P.sway = e.target.checked; });
 $('reset').addEventListener('click', resetView);
 
 drawSlots();

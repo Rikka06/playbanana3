@@ -76,10 +76,19 @@ export function looksRainbow(data) {
   return sat / n > 0.2;
 }
 
-// Depth decode. Returns u per pixel: 0 = nearest, 1 = far end of the rainbow,
-// >1 = the pink-to-white haze beyond it. NaN = unusable, Infinity = sky.
-// NB3 depth scale, measured from its outputs: red → yellow → green → cyan →
-// blue → magenta, then magenta fades to white at infinity.
+// Nano Banana 3 depth encoding, from Google's cookbook
+// (quickstarts/Promptable_visual_perception.ipynb, decode_hilbert_depth):
+// a pixel's colour walks 7 unit edges of the RGB cube from near to far,
+//   black 0 m → red 0.8 → yellow 1.83 → green 3.23 → cyan 5.28 → blue 8.71 → magenta 16.5 → white ∞
+// w = distance along that path / 7, and  metres = 10 · ((1 − w)^−½ − 1).
+const PATH = [[0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, 0], [0, 1, 1], [0, 0, 1], [1, 0, 1], [1, 1, 1]];
+const OFF_PATH = 0.28;   // max colour distance from the path to still count as depth
+const SKY_W = 0.992;     // beyond ~100 m: treat as sky
+export const wToMetres = w => 10 * (Math.pow(1 - Math.min(w, 0.9995), -0.5) - 1);
+export const metresToW = m => 1 - Math.pow(1 + m / 10, -2);
+
+// Depth decode. Rainbow maps return w per pixel (0 near … 1 infinity); gray
+// maps return 0 near … 1 far. NaN = unusable, Infinity = sky.
 export function decodeDepth(data, count, encoding) {
   const u = new Float32Array(count);
   const mode = encoding === 'auto' ? (looksRainbow(data) ? 'rainbow' : 'gray-near') : encoding;
@@ -90,13 +99,20 @@ export function decodeDepth(data, count, encoding) {
       u[p] = mode === 'gray-near' ? 1 - v : v;
       continue;
     }
-    let [h, s, v] = hsv(r, g, b);
-    if (v < 0.25) { u[p] = NaN; continue; }
-    if (s < 0.08) { u[p] = Infinity; continue; }
-    if (h >= 345) h = 0;
-    let val = Math.min(h, 330) / 330;
-    if (h > 290) val += (1 - s) * 0.5;
-    u[p] = val;
+    // exact decode: nearest point on the published 7-edge colour path
+    const x = r / 255, y = g / 255, z = b / 255;
+    let best = Infinity, w = 0;
+    for (let k = 0; k < 7; k++) {
+      const a0 = PATH[k], a1 = PATH[k + 1];
+      const dx = a1[0] - a0[0], dy = a1[1] - a0[1], dz = a1[2] - a0[2];
+      let t = (x - a0[0]) * dx + (y - a0[1]) * dy + (z - a0[2]) * dz; // edges have unit length
+      t = t < 0 ? 0 : t > 1 ? 1 : t;
+      const ex = x - a0[0] - t * dx, ey = y - a0[1] - t * dy, ez = z - a0[2] - t * dz;
+      const d2 = ex * ex + ey * ey + ez * ez;
+      if (d2 < best) { best = d2; w = (k + t) / 7; }
+    }
+    // far off the path = not a depth colour (a blend across an edge, or leftover texture)
+    u[p] = best > OFF_PATH * OFF_PATH ? NaN : w >= SKY_W ? Infinity : w;
   }
   return { u, mode };
 }
@@ -104,7 +120,7 @@ export function decodeDepth(data, count, encoding) {
 // Edge-preserving smoothing: removes 8-bit banding without blurring across depth steps.
 export function smoothDepth(u, w, h, passes) {
   let a = u, b = new Float32Array(u.length);
-  const sigma = 0.03;
+  const sigma = 0.008; // in w units: small enough not to bridge a real depth step
   for (let k = 0; k < passes; k++) {
     for (let y = 0; y < h; y++) {
       for (let x = 0; x < w; x++) {
@@ -254,12 +270,15 @@ export function fitBackground(L, Lb, col, colB, w, h) {
 }
 
 // ---- calibration ----
-// The depth map orders things but its scale is not published. Normals say how
-// steeply depth really changes, so compare the two over the smooth parts of
-// the picture and solve for the depth range that makes them agree.
-export function calibrate(u, g, w, h) {
-  const B = 8; // baseline in pixels: single-pixel depth steps are mostly rounding noise
-  let sxy = 0, sxx = 0, syy = 0, used = 0;
+// NB3's depth is right up to a scale and a shift (Google's benchmarks report it
+// "after per-image scale-and-shift alignment"; unaligned metric accuracy is
+// much lower). Scale does not change the shape of the scene, but a shift does:
+// it stretches or squashes everything along the view direction. Normals fix it.
+// Over a smooth run of pixels the normals give the true ratio r of the depths
+// at its two ends, so (z1 + c) / (z0 + c) = r, i.e. c = (z1 − r·z0) / (r − 1).
+// Take the median c over many runs.
+export function estimateShift(L, g, w, h) {
+  const B = 16, cs = [];
   for (let y = 2; y < h - B - 1; y += 3) for (let x = 2; x < w - B - 1; x += 3) {
     const p = y * w + x;
     for (let k = 0; k < 2; k++) {
@@ -267,17 +286,18 @@ export function calibrate(u, g, w, h) {
       let e = 0, ok = true;
       for (let j = 0; j < B; j++) {
         const i0 = p + j * st, i1 = i0 + st;
-        if (!(u[i0] < 1) || !(Math.abs(u[i1] - u[i0]) < 0.02)) { ok = false; break; }
+        if (!(Math.abs(L[i1] - L[i0]) < 0.06)) { ok = false; break; } // stay on one surface
         e += (k ? g.gy[i0] + g.gy[i1] : g.gx[i0] + g.gx[i1]) / 2;
       }
-      if (!ok) continue;
-      const d = u[p + B * st] - u[p];
-      sxy += d * e; sxx += d * d; syy += e * e; used++;
+      if (!ok || Math.abs(e) < 0.05) continue; // flat-on surfaces say nothing about the shift
+      const z0 = Math.exp(L[p]), z1 = Math.exp(L[p + B * st]);
+      if (z0 > 30 || z1 > 30) continue;
+      const r = Math.exp(e), c = (z1 - r * z0) / (r - 1);
+      if (isFinite(c)) cs.push(c);
     }
   }
-  if (used < 500 || !(sxy > 0)) return null;
-  // ordinary least squares reads low (noise in the depth steps), the ratio of
-  // spreads reads high (fine detail only the normals have): take the middle
-  const logR = (sxy / sxx + Math.sqrt(syy / sxx)) / 2;
-  return { logR, corr: sxy / Math.sqrt(sxx * syy), used };
+  if (cs.length < 300) return null;
+  cs.sort((a, b) => a - b);
+  const q = f => cs[Math.floor(cs.length * f)];
+  return { shift: q(0.5), lo: q(0.25), hi: q(0.75), used: cs.length };
 }
