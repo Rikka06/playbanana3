@@ -1,0 +1,70 @@
+:root {
+  --bg: #0d0f12; --panel: #15181d; --line: #262b33; --fg: #e8eaee; --muted: #8b93a1;
+  --accent: #f5b83d; --chip: #1e232b;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; background: var(--bg); color: var(--fg);
+  font: 13px/1.4 ui-sans-serif, -apple-system, "Segoe UI", Roboto, sans-serif; }
+body { display: flex; overflow: hidden; }
+
+#panel { width: 300px; flex: none; height: 100%; overflow-y: auto; background: var(--panel);
+  border-right: 1px solid var(--line); padding: 16px; }
+h1 { font-size: 18px; margin: 0 0 4px; letter-spacing: -.01em; }
+.sub { color: var(--muted); margin: 0 0 14px; }
+h2 { font-size: 11px; text-transform: uppercase; letter-spacing: .1em; color: var(--muted); margin: 0 0 8px; }
+section { padding: 12px 0; border-top: 1px solid var(--line); }
+
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+button { font: inherit; color: var(--fg); background: var(--chip); border: 1px solid var(--line);
+  border-radius: 8px; padding: 6px 10px; cursor: pointer; }
+button:hover { border-color: #3a414d; }
+button.on { background: var(--accent); color: #1a1405; border-color: var(--accent); font-weight: 600; }
+button.wide { width: 100%; margin-top: 4px; }
+
+.slots { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.slot { position: relative; aspect-ratio: 16/10; border: 1px dashed #3a414d; border-radius: 8px;
+  overflow: hidden; cursor: pointer; background: #101317; display: grid; place-items: center; }
+.slot.filled { border-style: solid; }
+.slot.over { border-color: var(--accent); }
+.slot img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.slot .name { position: absolute; left: 6px; bottom: 5px; font-size: 11px; padding: 1px 6px;
+  background: rgba(0,0,0,.65); border-radius: 5px; }
+.slot .hint { color: var(--muted); font-size: 11px; text-align: center; padding: 0 6px 14px; }
+.slot .x { position: absolute; right: 4px; top: 4px; width: 20px; height: 20px; padding: 0; line-height: 1;
+  border-radius: 50%; background: rgba(0,0,0,.65); display: none; }
+.slot.filled .x { display: block; }
+
+.seg { display: flex; gap: 4px; margin-bottom: 8px; }
+.seg button { flex: 1; padding: 6px 4px; }
+.row { display: grid; grid-template-columns: 1fr 130px; align-items: center; gap: 8px; margin: 7px 0; }
+.row b { color: var(--muted); font-weight: 400; }
+.row input[type=range] { width: 100%; accent-color: var(--accent); }
+select { font: inherit; color: var(--fg); background: var(--chip); border: 1px solid var(--line);
+  border-radius: 6px; padding: 4px 6px; width: 100%; }
+.check { display: flex; gap: 8px; align-items: center; margin: 7px 0; }
+.check input { accent-color: var(--accent); }
+.stats { color: var(--muted); margin: 10px 0 4px; font-variant-numeric: tabular-nums; }
+.help { color: var(--muted); font-size: 11px; margin: 0; }
+
+#stage { position: relative; flex: 1; min-width: 0; }
+#gl { width: 100%; height: 100%; display: block; }
+#empty, #drop { position: absolute; inset: 0; display: grid; place-items: center; pointer-events: none;
+  color: var(--muted); font-size: 15px; }
+#drop { display: none; background: rgba(245,184,61,.12); outline: 2px dashed var(--accent);
+  outline-offset: -14px; color: var(--accent); font-weight: 600; }
+body.dragging #drop { display: grid; }
+
+@media (max-width: 760px) {
+  body { flex-direction: column-reverse; }
+  #panel { width: 100%; height: 46%; border-right: 0; border-top: 1px solid var(--line); }
+  #stage { height: 54%; flex: none; }
+}
+
+.lights { display: grid; gap: 6px; margin: 8px 0; }
+.light { display: grid; grid-template-columns: 34px 1fr 28px; gap: 8px; align-items: center;
+  padding: 5px 6px; border: 1px solid var(--line); border-radius: 8px; background: #101317; }
+.light.sel { border-color: var(--accent); }
+.light input[type=color] { width: 34px; height: 26px; padding: 0; border: 0; background: none; cursor: pointer; }
+.light input[type=range] { width: 100%; accent-color: var(--accent); }
+.light button { padding: 0; width: 26px; height: 26px; line-height: 1; }
+button:disabled { opacity: .45; cursor: default; }

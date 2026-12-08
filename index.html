@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Map to 3D</title>
+  <link rel="stylesheet" href="/src/style.css">
+</head>
+<body>
+  <aside id="panel">
+    <h1>Map → 3D</h1>
+    <p class="sub">Drop a picture and its Nano Banana 3 maps anywhere. They are sorted automatically. Add the emptied background and its depth to fill the holes behind objects.</p>
+
+    <section>
+      <h2>Samples</h2>
+      <div id="samples" class="chips"></div>
+    </section>
+
+    <section>
+      <h2>Maps</h2>
+      <div id="slots" class="slots"></div>
+      <input id="file" type="file" accept="image/*" multiple hidden>
+    </section>
+
+    <section>
+      <h2>View</h2>
+      <div class="seg" id="mode">
+        <button data-v="0" class="on">Color</button>
+        <button data-v="1">Depth</button>
+        <button data-v="2">Normals</button>
+        <button data-v="3">Segments</button>
+      </div>
+      <div class="seg" id="surface">
+        <button data-v="mesh" class="on">Surface</button>
+        <button data-v="points">Points</button>
+      </div>
+      <label class="row"><span>Detail</span>
+        <select id="detail">
+          <option value="320">Low</option>
+          <option value="512">Medium</option>
+          <option value="720" selected>High</option>
+          <option value="1024">Very high</option>
+        </select>
+      </label>
+      <label class="row"><span>Point size</span><input id="psize" type="range" min="0.5" max="4" step="0.1" value="1.6"></label>
+      <label class="check"><input id="isolate" type="checkbox"> Show segmented objects only</label>
+      <label class="check"><input id="showFg" type="checkbox" checked> Show foreground objects</label>
+      <label class="check"><input id="sway" type="checkbox" checked> Sway camera</label>
+    </section>
+
+    <section>
+      <h2>Geometry</h2>
+      <label class="row"><span>Depth encoding</span>
+        <select id="encoding">
+          <option value="auto" selected>Auto</option>
+          <option value="rainbow">Rainbow (NB3)</option>
+          <option value="gray-near">Gray, white = near</option>
+          <option value="gray-far">Gray, white = far</option>
+        </select>
+      </label>
+      <label class="check"><input id="auto" type="checkbox" checked> Fit depth range to the normals</label>
+      <label class="row"><span>Depth range <b id="rangeV"></b></span><input id="range" type="range" min="2" max="120" step="0.1" value="25"></label>
+      <label class="row"><span>Depth curve</span>
+        <select id="curve"><option value="log" selected>Logarithmic</option><option value="linear">Linear</option></select>
+      </label>
+      <label class="row"><span>Field of view <b id="fovV"></b></span><input id="fov" type="range" min="20" max="110" step="1" value="60"></label>
+      <label class="row"><span>Edge cut <b id="edgeV"></b></span><input id="edge" type="range" min="0.02" max="0.6" step="0.01" value="0.14"></label>
+      <label class="row"><span>Refine with normals</span><input id="refine" type="range" min="0" max="1" step="0.05" value="0.7"></label>
+      <label class="row"><span>Smoothing</span><input id="smooth" type="range" min="0" max="5" step="1" value="2"></label>
+      <label class="row"><span>Sky</span>
+        <select id="sky"><option value="backdrop" selected>Far backdrop</option><option value="hide">Hide</option></select>
+      </label>
+    </section>
+
+    <section>
+      <h2>Light</h2>
+      <label class="row"><span>Relight</span><input id="relight" type="range" min="0" max="1" step="0.01" value="0"></label>
+      <label class="row"><span>Sun strength</span><input id="sun" type="range" min="0" max="2" step="0.05" value="1"></label>
+      <label class="row"><span>Sun angle</span><input id="langle" type="range" min="-180" max="180" step="1" value="40"></label>
+      <div id="lights" class="lights"></div>
+      <button id="addLight" class="wide">+ Add light</button>
+      <p id="lightHint" class="help" style="display:none">Click a light in the view to select it, then drag its arrows to move it along an axis, the small squares to slide it on a plane, or the centre to move it freely.</p>
+    </section>
+
+    <button id="reset" class="wide">Reset view</button>
+    <p id="stats" class="stats"></p>
+    <p class="help">Drag to orbit · right-drag or two fingers to pan · scroll to zoom · W A S D Q E to fly</p>
+  </aside>
+  <main id="stage">
+    <canvas id="gl"></canvas>
+    <div id="empty">Drop images here, or pick a sample</div>
+    <div id="drop">Drop to load</div>
+  </main>
+  <script type="module" src="/src/main.js"></script>
+</body>
+</html>
