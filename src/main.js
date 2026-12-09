@@ -920,6 +920,48 @@ bind('spec', 'spec', Number, false);
 $('sway').addEventListener('change', e => { P.sway = e.target.checked; });
 $('reset').addEventListener('click', resetView);
 
+// ---------- GLB export ----------
+// Writes the surfaces currently shown as one binary glTF: positions in the
+// scene's own units (metres for Nano Banana 3 depth), normals, and the picture
+// as vertex colours on an unlit material, so it opens looking like the photo.
+// Lights, balls and paint are not part of it.
+async function exportGlb() {
+  const shown = layers.filter(l => l.role !== 'fg' || P.showFg);
+  if (!shown.length) return;
+  const btn = $('exportGlb'), label = btn.textContent;
+  btn.disabled = true; btn.textContent = 'Exporting…';
+  try {
+    const { GLTFExporter } = await import('three/addons/exporters/GLTFExporter.js');
+    const root = new THREE.Group(); root.name = 'scene';
+    const mat = new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide });
+    const toLinear = new Float32Array(256);
+    for (let i = 0; i < 256; i++) { const c = i / 255; toLinear[i] = c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; }
+    for (const l of shown) {
+      const src = l.surface.geometry, g = new THREE.BufferGeometry();
+      g.setAttribute('position', src.attributes.position);
+      g.setAttribute('normal', src.attributes.aNormal);
+      const c8 = src.attributes.aColor.array, col = new Float32Array(c8.length); // glTF vertex colours are linear
+      for (let i = 0; i < c8.length; i++) col[i] = toLinear[c8[i]];
+      g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+      g.setIndex(src.index);
+      const mesh = new THREE.Mesh(g, mat);
+      mesh.name = l.role === 'bg' ? 'background' : l.role === 'fg' ? 'foreground' : 'surface';
+      root.add(mesh);
+    }
+    const glb = await new GLTFExporter().parseAsync(root, { binary: true });
+    const url = URL.createObjectURL(new Blob([glb], { type: 'model/gltf-binary' }));
+    const a = document.createElement('a');
+    const from = maps.color && maps.color.url ? maps.color.url.match(/samples\/([^/]+)\//) : null;
+    a.href = url; a.download = `${from ? from[1] : 'scene'}.glb`;
+    document.body.append(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 10000);
+  } catch (e) {
+    console.error(e); alert('Export failed: ' + e.message);
+  }
+  btn.disabled = false; btn.textContent = label;
+}
+$('exportGlb').addEventListener('click', exportGlb);
+
 drawSlots();
 drawLights();
 resize();

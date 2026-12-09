@@ -14,6 +14,7 @@ Everything runs in the browser. There is no server and no model call at view tim
 - **Throw paintballs** (`P`). Each one bursts into a splat with spikes, flying droplets and drips that run down walls.
 - **Throw glow balls** (`G`). Each has a random colour and lights the room around it as it bounces.
 - **Use a flashlight** (`F`). A spotlight that follows the pointer through a darkened room.
+- **Export GLB.** Save the reconstructed surface as a binary glTF with normals and vertex colours, to open in Blender or any glTF viewer.
 - **Drop in your own maps.** Drag a picture and its maps anywhere on the page; they are sorted into the right slots automatically.
 
 ## Controls
