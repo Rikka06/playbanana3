@@ -85,9 +85,25 @@
       <p id="lightHint" class="help" style="display:none">Click a light in the view to select it, then drag its arrows to move it along an axis, the small squares to slide it on a plane, or the centre to move it freely.</p>
     </section>
 
+    <section>
+      <h2>Play</h2>
+      <div class="seg">
+        <button id="throwBasket">Basketballs · B</button>
+        <button id="throwGlow">Glow balls · G</button>
+        <button id="throwPaint">Paintballs · P</button>
+      </div>
+      <button id="flash" class="wide">Flashlight · F</button>
+      <label class="row"><span>Darken room</span><input id="dark" type="range" min="0" max="1" step="0.01" value="0"></label>
+      <div class="seg">
+        <button id="clearBalls">Clear balls</button>
+        <button id="clearPaint">Clear paint</button>
+      </div>
+      <p class="help"><span id="playHint">Press the key to throw one where the pointer is aiming, or pick a button and click in the scene.</span> <span id="ballCount"></span></p>
+    </section>
+
     <button id="reset" class="wide">Reset view</button>
     <p id="stats" class="stats"></p>
-    <p class="help">Drag to orbit · right-drag or two fingers to pan · scroll to zoom · W A S D Q E to fly</p>
+    <p class="help">Drag to orbit · right-drag or two fingers to pan · scroll to zoom · W A S D Q E to fly · B ball · G glow ball · P paintball · F flashlight</p>
   </aside>
   <main id="stage">
     <canvas id="gl"></canvas>

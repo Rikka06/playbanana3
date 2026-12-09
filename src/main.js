@@ -1,13 +1,15 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { TransformControls } from 'three/addons/controls/TransformControls.js';
+import { createBalls } from './balls.js';
+import { createPaint } from './paint.js';
 import { TYPES, loadImage, rasterize, classify, decodeDepth, smoothDepth, normalGradients, findBreaks, refineWithNormals, fitBackground, NORMAL_X, wToMetres, metresToW, estimateShift } from './maps.js';
 
 const $ = id => document.getElementById(id);
 const SAMPLES = {
   'Kyoto alley': 'alley', 'Library': 'library', 'Greenhouse': 'greenhouse', 'Spaceship': 'spaceship',
   'Souk': 'souk', 'Attic studio': 'attic',
-  'Ice cave': 'icecave', 'Wine cellar': 'cellar', 'Yurt': 'yurt', 'Observatory': 'observatory', 'Round cottage': 'cottage',
+  'Ice cave': 'icecave', 'Wine cellar': 'cellar', 'Yurt': 'yurt', 'Observatory': 'observatory', 'Round cottage': 'cottage', 'Basketball room': 'court',
 };
 const LABEL = { color: 'Color', depth: 'Depth', normals: 'Normals', segments: 'Segments',
   background: 'Background', bgdepth: 'Background depth' };
@@ -17,7 +19,7 @@ const maps = { color: null, depth: null, normals: null, segments: null, backgrou
 const P = {
   mode: 0, surface: 'mesh', detail: 1024, psize: 1.6, isolate: false, sway: true,
   encoding: 'auto', range: 25, curve: 'log', fov: 60, edge: 0.08, smooth: 2, sky: 'backdrop',
-  relight: 0, langle: 40, sun: 1, shadow: 0.7, spec: 0.35, refine: 0.7, showFg: true, shiftFix: true,
+  dark: 0, relight: 0, langle: 40, sun: 1, shadow: 0.7, spec: 0.35, refine: 0.7, showFg: true, shiftFix: true,
 };
 
 // ---------- three ----------
@@ -42,6 +44,18 @@ const uniforms = {
   // shadows are ray-marched against the scene's own depth map, seen from the original camera
   uDepth: { value: null }, uDSize: { value: new THREE.Vector2(1, 1) }, uF: { value: 1 },
   uShadow: { value: 0.7 }, uSpec: { value: 0.35 }, uReach: { value: 5 },
+  uBallCount: { value: 0 }, uBalls: { value: Array.from({ length: 32 }, () => new THREE.Vector4()) },
+  // play: room darkness, glowing balls, flashlight, paint
+  uDark: { value: 0 }, uTime: { value: 0 },
+  uGlowCount: { value: 0 }, uGlowRange: { value: 1 },
+  uGlowPos: { value: Array.from({ length: 16 }, () => new THREE.Vector3()) },
+  uGlowCol: { value: Array.from({ length: 16 }, () => new THREE.Vector3()) },
+  uFlashOn: { value: 0 }, uFlashPos: { value: new THREE.Vector3() }, uFlashDir: { value: new THREE.Vector3(0, 0, -1) },
+  uFlashCos: { value: Math.cos(0.3) }, uFlashCol: { value: new THREE.Vector3(1.9, 1.78, 1.55) },
+  uSplatCount: { value: 0 },
+  uSplatPR: { value: Array.from({ length: 48 }, () => new THREE.Vector4()) },
+  uSplatCS: { value: Array.from({ length: 48 }, () => new THREE.Vector4()) },
+  uSplatNB: { value: Array.from({ length: 48 }, () => new THREE.Vector4()) },
 };
 const material = new THREE.ShaderMaterial({
   uniforms, side: THREE.DoubleSide,
@@ -72,58 +86,176 @@ const material = new THREE.ShaderMaterial({
     uniform vec3 uLight; uniform float uSun, uRelight, uShadow, uSpec, uReach, uF, uLRange;
     uniform int uLCount; uniform vec3 uLPos[8]; uniform vec3 uLCol[8];
     uniform sampler2D uDepth; uniform vec2 uDSize;
+    uniform int uBallCount; uniform vec4 uBalls[32];
+    uniform float uDark, uTime, uGlowRange, uFlashOn, uFlashCos;
+    uniform int uGlowCount; uniform vec3 uGlowPos[16]; uniform vec3 uGlowCol[16];
+    uniform vec3 uFlashPos, uFlashDir, uFlashCol;
+    uniform int uSplatCount; uniform vec4 uSplatPR[48]; uniform vec4 uSplatCS[48]; uniform vec4 uSplatNB[48];
     varying vec3 vBase; varying vec3 vN; varying vec3 vPos; varying float vHide; varying float vLit;
 
     // March from the surface towards the light. Each step is projected back into the
     // original photo; if the depth map says something sits in front of that step
     // (within a plausible thickness), the light is blocked.
-    float shadow(vec3 P, vec3 toLight, float jitter) {
+    float shadow(vec3 P0, vec3 n, vec3 toLight, float jitter) {
       if (uShadow <= 0.0) return 1.0;
       float occ = 0.0;
-      for (int i = 0; i < 24; i++) {
-        float t = (float(i) + 0.6 + jitter) / 24.0;
+      // start a little off the surface, so a flat wall does not shadow itself
+      // through the small errors in its own depth
+      vec3 P = P0 + n * (0.03 * max(-P0.z, 0.2));
+      float prevBehind = 0.0, prevD = -1.0;
+      for (int i = 0; i < 32; i++) {
+        float t = (float(i) + 0.75 + 0.5 * jitter) / 32.0;
         vec3 S = P + toLight * t;
         float zs = -S.z;
-        if (zs < 0.02) continue;
+        if (zs < 0.02) { prevD = -1.0; continue; }
         vec2 uv = (vec2(S.x, -S.y) / zs * uF + uDSize * 0.5) / uDSize;
-        if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) continue;
+        if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) { prevD = -1.0; continue; }
         float d = texture2D(uDepth, uv).r;
-        if (d <= 0.0) continue;
+        if (d <= 0.0) { prevD = -1.0; continue; }
         float behind = zs - d;
-        float lo = 0.025 * d, hi = 0.10 * d + 0.25;
-        if (behind > lo && behind < hi) occ = max(occ, smoothstep(lo, lo * 2.5, behind));
+        float lo = 0.04 * d, hi = 0.10 * d + 0.3;
+        // Blocked if this step sits just behind the surface, or if the ray went
+        // from in front of a surface to behind that same surface since the last
+        // step (it passed through a wall, however far it has travelled since).
+        bool crossed = prevD > 0.0 && prevBehind <= lo && behind > lo && abs(d - prevD) < 0.3 * d;
+        if (crossed) occ = 1.0;
+        else if (behind > lo && behind < hi) occ = max(occ, smoothstep(lo, lo * 3.0, behind));
+        prevBehind = behind; prevD = d;
+      }
+      // basketballs: how close does the light ray pass to each ball? A wide
+      // falloff around the ball's edge gives a soft-edged shadow.
+      float len = length(toLight);
+      vec3 dir = toLight / max(len, 1e-5);
+      for (int i = 0; i < 32; i++) {
+        if (i >= uBallCount) break;
+        vec3 c = uBalls[i].xyz - P;
+        float r = uBalls[i].w;
+        float t = clamp(dot(c, dir), 0.0, len);
+        if (t <= r * 0.2) continue;
+        float miss = length(c - dir * t);
+        occ = max(occ, 1.0 - smoothstep(r * 0.45, r * 1.35, miss));
       }
       return 1.0 - uShadow * occ;
     }
 
+    float h11(float x) { return fract(sin(x * 91.3458) * 47453.5453); }
+
+    // How much of a paint splat covers this point. The splat lives in the plane
+    // it hit: a lumpy blob with spikes, a ring of thrown droplets around it and,
+    // on walls, drips that run down as the splat ages.
+    float splat(vec3 p, vec4 pr, vec4 nb, float seed) {
+      vec3 d = p - pr.xyz; float R = pr.w;
+      if (dot(d, d) > 12.0 * R * R) return 0.0;
+      vec3 sn = nb.xyz;
+      float h = dot(d, sn) / R;
+      if (abs(h) > 0.9) return 0.0;
+      vec3 gt = vec3(0.0, -1.0, 0.0) + sn * sn.y;          // gravity, along the surface
+      float wall = length(gt);
+      vec3 dn = wall > 0.05 ? gt / wall : normalize(cross(sn, vec3(1.0, 0.0, 0.0)));
+      vec3 ax = cross(dn, sn);
+      float age = uTime - nb.w;
+      float grow = 0.3 + 0.7 * smoothstep(0.0, 0.14, age);
+      vec2 q = vec2(dot(d, ax), -dot(d, dn)) / (R * grow);
+      float r = length(q), a = atan(q.y, q.x), s1 = seed * 6.2831853;
+      float edge = 0.6 + 0.15 * sin(3.0 * a + s1) + 0.09 * sin(5.0 * a + s1 * 2.3) + 0.06 * sin(8.0 * a + s1 * 3.7);
+      float N = 6.0 + floor(h11(seed + 0.3) * 6.0);
+      edge += 0.55 * pow(0.5 + 0.5 * sin(N * a + s1 * 5.1), 7.0) * (0.6 + 0.4 * sin(2.0 * a + s1));
+      float cov = 1.0 - smoothstep(edge - 0.05, edge + 0.02, r);
+      for (int k = 0; k < 2; k++) {
+        float fk = float(k), K = k == 0 ? 9.0 : 13.0;
+        float ci = floor((a / 6.2831853 + 0.5) * K);
+        float hh = h11(ci * 1.7 + seed * 31.0 + fk * 7.0), h2 = h11(ci * 3.1 + seed * 17.0 + fk * 3.0);
+        if (hh < 0.25) continue;
+        float ca = (ci + 0.3 + 0.4 * h2) / K * 6.2831853 - 3.14159265;
+        float cr = 1.25 + 1.5 * h2 * hh + fk * 0.3;
+        float sz = 0.05 + 0.13 * hh * (1.0 - 0.3 * fk);
+        cov = max(cov, 1.0 - smoothstep(sz * 0.75, sz, length(q - cr * vec2(cos(ca), sin(ca)))));
+      }
+      if (wall > 0.35) {
+        float run = wall * (1.0 - exp(-age * 0.7));
+        for (int k = 0; k < 4; k++) {
+          float fk = float(k);
+          float x = h11(seed * 13.0 + fk * 2.9) - 0.5;
+          float L = (0.5 + 2.6 * h11(seed * 5.0 + fk * 1.3)) * run;
+          float w = 0.05 + 0.06 * h11(seed * 7.0 + fk);
+          vec2 e = q - vec2(x, clamp(q.y, -L, 0.0));
+          float wd = w * (0.75 + 0.45 * smoothstep(-L + 0.25, -L, q.y)); // a fatter bead at the tip
+          cov = max(cov, 1.0 - smoothstep(wd * 0.7, wd, length(e)));
+        }
+      }
+      return cov * (1.0 - smoothstep(0.6, 0.9, abs(h)));
+    }
+
     void main() {
       if (vHide > 0.01) discard;
-      vec3 col = vBase;
-      if (vLit > 0.5 && uRelight > 0.0) {
+      vec3 base = vBase;
+      vec3 col = base;
+      if (vLit > 0.5) {
         vec3 n = normalize(vN);
         vec3 V = normalize(cameraPosition - vPos);
-        float jit = fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453);
-        vec3 diff = vec3(0.3 - 0.18 * (1.0 - min(uSun, 1.0)));
-        vec3 spec = vec3(0.0);
-        if (uSun > 0.0) {
-          float nd = max(dot(n, uLight), 0.0);
-          float sh = nd > 0.0 ? shadow(vPos, uLight * uReach, jit) : 1.0;
-          diff += 1.25 * uSun * nd * sh;
-          spec += uSun * sh * step(0.001, nd) * pow(max(dot(n, normalize(uLight + V)), 0.0), 40.0);
+        float jit = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+        float gloss = 0.0;
+        for (int i = 0; i < 48; i++) {
+          if (i >= uSplatCount) break;
+          float c = splat(vPos, uSplatPR[i], uSplatNB[i], uSplatCS[i].w);
+          if (c > 0.0) { base = mix(base, uSplatCS[i].rgb, c * 0.94); gloss = max(gloss, c); }
         }
-        for (int i = 0; i < 8; i++) {
-          if (i >= uLCount) break;
-          vec3 d = uLPos[i] - vPos;
-          float dist = length(d), r = dist / uLRange;
+        col = base;
+        float shine = uSpec + 0.6 * gloss;
+        if (uRelight > 0.0) {
+          vec3 diff = vec3(0.3 - 0.18 * (1.0 - min(uSun, 1.0)));
+          vec3 spec = vec3(0.0);
+          if (uSun > 0.0) {
+            float nd = max(dot(n, uLight), 0.0);
+            float sh = nd > 0.0 ? shadow(vPos, n, uLight * uReach, jit) : 1.0;
+            diff += 1.25 * uSun * nd * sh;
+            spec += uSun * sh * step(0.001, nd) * pow(max(dot(n, normalize(uLight + V)), 0.0), 40.0);
+          }
+          for (int i = 0; i < 8; i++) {
+            if (i >= uLCount) break;
+            vec3 d = uLPos[i] - vPos;
+            float dist = length(d), r = dist / uLRange;
+            vec3 L = d / max(dist, 1e-5);
+            float nd = max(dot(n, L), 0.0);
+            if (nd <= 0.0) continue;
+            float att = 1.0 / (1.0 + r * r);
+            float sh = shadow(vPos, n, d, jit);
+            diff += uLCol[i] * nd * att * sh;
+            spec += uLCol[i] * att * sh * pow(max(dot(n, normalize(L + V)), 0.0), 40.0);
+          }
+          col = mix(base, base * diff + spec * shine, uRelight);
+        }
+        col *= 1.0 - 0.96 * uDark;
+        // light that works whether or not Relight is on: glowing balls and the flashlight
+        vec3 extra = vec3(0.0), espec = vec3(0.0);
+        for (int i = 0; i < 16; i++) {
+          if (i >= uGlowCount) break;
+          vec3 d = uGlowPos[i] - vPos;
+          float dist = length(d), r = dist / uGlowRange;
           vec3 L = d / max(dist, 1e-5);
-          float nd = max(dot(n, L), 0.0);
-          if (nd <= 0.0) continue;
-          float att = 1.0 / (1.0 + r * r);
-          float sh = shadow(vPos, d, jit);
-          diff += uLCol[i] * nd * att * sh;
-          spec += uLCol[i] * att * sh * pow(max(dot(n, normalize(L + V)), 0.0), 40.0);
+          float nd = 0.25 + 0.75 * max(dot(n, L), 0.0);
+          float att = 1.0 / (1.0 + r * r * r);
+          extra += uGlowCol[i] * nd * att * 1.7;
+          espec += uGlowCol[i] * att * pow(max(dot(n, normalize(L + V)), 0.0), 40.0);
         }
-        col = mix(vBase, vBase * diff + spec * uSpec, uRelight);
+        if (uFlashOn > 0.0) {
+          vec3 d = uFlashPos - vPos;
+          float dist = length(d);
+          vec3 L = d / max(dist, 1e-5);
+          float ca = dot(-L, uFlashDir);
+          float cone = smoothstep(uFlashCos, mix(uFlashCos, 1.0, 0.45), ca);
+          if (cone > 0.0) {
+            float hot = 0.75 + 0.6 * smoothstep(mix(uFlashCos, 1.0, 0.7), 1.0, ca);
+            float nd = 0.12 + 0.88 * max(dot(n, L), 0.0);
+            float r = dist / uReach;
+            float att = 1.0 / (1.0 + 1.2 * r * r);
+            float sh = shadow(vPos, n, d, jit);
+            vec3 f = uFlashCol * (uFlashOn * cone * hot * att * sh);
+            extra += f * nd * 2.0;
+            espec += f * pow(max(dot(n, normalize(L + V)), 0.0), 40.0);
+          }
+        }
+        col += base * extra + espec * shine;
       }
       gl_FragColor = vec4(col, 1.0);
     }`,
@@ -323,6 +455,10 @@ function build(keepView) {
   tex.minFilter = tex.magFilter = THREE.NearestFilter; tex.needsUpdate = true;
   uniforms.uDepth.value = tex; uniforms.uDSize.value.set(W, H); uniforms.uF.value = f;
   uniforms.uReach.value = zMed * 1.5;
+  // the same depth surface is what the basketballs bounce off
+  if (!keepView) { balls.clear(); paint.clear(); }
+  balls.setSurface({ z: zTex, W, H, f, unit: metric ? 1 : zMed / 4 });
+  uniforms.uGlowRange.value = 1.1 * balls.unit;
   applyView();
   const count = layers.reduce((a, l) => a + l.count, 0), tris = layers.reduce((a, l) => a + l.tris, 0);
   const ms = Math.round(performance.now() - t0);
@@ -476,8 +612,109 @@ canvas.addEventListener('pointerdown', e => {
   drawLights(); syncLights();
 }, true);
 
+// ---------- play: basketballs, glowing balls, paintballs, flashlight ----------
+// B / G / P throw one where the pointer is aiming (or straight ahead). The buttons
+// arm the mouse instead: click, or hold, in the scene to throw along that ray.
+let clock = 0;
+const paint = createPaint(scene, uniforms);
+const balls = createBalls(scene, { onPaint: (p, n, rgb, vIn, unit) => paint.add(p, n, rgb, vIn, unit, clock) });
+window.__balls = balls; window.__u = uniforms; window.__paint = paint;
+const KINDS = { basket: ['throwBasket', 'Basketballs', 'B'], glow: ['throwGlow', 'Glow balls', 'G'], paint: ['throwPaint', 'Paintballs', 'P'] };
+let aimKind = null, fireTimer = 0, flashOn = false, darkBefore = null;
+const pointerNdc = new THREE.Vector2(0, 0);
+let pointerOver = false;
+const setPointer = e => {
+  const r = canvas.getBoundingClientRect();
+  pointerNdc.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
+  pointerOver = true;
+};
+canvas.addEventListener('pointermove', setPointer);
+canvas.addEventListener('pointerleave', () => { pointerOver = false; });
+
+function setDark(v) {
+  P.dark = v; $('dark').value = v;
+  uniforms.uDark.value = v;
+  balls.setAmbient(1 - 0.93 * v);
+  renderer.setClearColor(new THREE.Color(0x0d0f12).multiplyScalar(1 - 0.9 * v));
+}
+// glowing balls and the flashlight only read well in a dim room: dim it for
+// them, and put it back when they are gone
+function autoDark(v) { if (P.dark < v - 0.2) { if (darkBefore === null) darkBefore = P.dark; setDark(v); } }
+function restoreDark() { if (darkBefore !== null && !flashOn && !balls.glowCount) { setDark(darkBefore); darkBefore = null; } }
+$('dark').addEventListener('input', e => { darkBefore = null; setDark(+e.target.value); });
+
+const throwRay = new THREE.Raycaster();
+function throwBall(kind) {
+  if (!home) return;
+  throwRay.setFromCamera(pointerOver ? pointerNdc : new THREE.Vector2(0, 0), camera);
+  balls.throwBall(camera.position, throwRay.ray.direction, kind);
+  if (kind === 'glow') autoDark(0.75);
+}
+function setAim(kind) {
+  aimKind = kind; clearInterval(fireTimer);
+  for (const k in KINDS) {
+    const [id, label, key] = KINDS[k];
+    $(id).classList.toggle('on', k === kind);
+    $(id).textContent = `${label} · ${key}`;
+  }
+  $('playHint').textContent = kind
+    ? 'Click or hold in the scene to throw. Esc to stop.'
+    : 'Press the key to throw one where the pointer is aiming, or pick a button and click in the scene.';
+  canvas.style.cursor = kind ? 'crosshair' : '';
+}
+for (const k in KINDS) $(KINDS[k][0]).addEventListener('click', () => setAim(aimKind === k ? null : k));
+function setFlash(on) {
+  flashOn = on;
+  $('flash').classList.toggle('on', on);
+  if (on) autoDark(0.9); else restoreDark();
+}
+$('flash').addEventListener('click', () => setFlash(!flashOn));
+$('clearBalls').addEventListener('click', () => { balls.clear(); restoreDark(); });
+$('clearPaint').addEventListener('click', () => paint.clear());
+canvas.addEventListener('pointerdown', e => {
+  if (!aimKind || e.button !== 0) return;
+  e.stopImmediatePropagation(); e.preventDefault();
+  setPointer(e);
+  const kind = aimKind;
+  throwBall(kind);
+  clearInterval(fireTimer);
+  fireTimer = setInterval(() => throwBall(kind), kind === 'paint' ? 90 : 170);
+}, true);
+addEventListener('pointerup', () => clearInterval(fireTimer));
+addEventListener('blur', () => clearInterval(fireTimer));
+addEventListener('keydown', e => {
+  if (/INPUT|SELECT|TEXTAREA/.test(e.target.tagName) || e.metaKey || e.ctrlKey || e.altKey) return;
+  const k = e.key.toLowerCase();
+  if (k === 'b') throwBall('basket');
+  else if (k === 'g') throwBall('glow');
+  else if (k === 'p') throwBall('paint');
+  else if (k === 'f' && !e.repeat) setFlash(!flashOn);
+  else if (k === 'escape' && aimKind) setAim(null);
+});
+// the flashlight is held a little to the right of and below the camera, so the
+// shadows it throws are visible, and it points where the pointer is
+const flashSpot = new THREE.SpotLight(0xfff0d2, 0, 0, 0.3, 0.5, 0); // lights the balls; the scene shader does its own
+scene.add(flashSpot, flashSpot.target);
+const flashDir = new THREE.Vector3(0, 0, -1), flashRay = new THREE.Raycaster();
+let flashAmt = 0;
+function updateFlash(dt) {
+  flashAmt += ((flashOn ? 1 : 0) - flashAmt) * Math.min(1, dt * 10);
+  uniforms.uFlashOn.value = flashAmt < 0.003 ? 0 : flashAmt * (0.97 + 0.03 * Math.sin(clock * 37));
+  flashSpot.intensity = 6 * flashAmt;
+  if (!uniforms.uFlashOn.value) return;
+  const u = balls.unit;
+  flashRay.setFromCamera(pointerOver ? pointerNdc : new THREE.Vector2(0, 0), camera);
+  flashDir.lerp(flashRay.ray.direction, Math.min(1, dt * 14)).normalize();
+  camera.getWorldDirection(fwd);
+  right.crossVectors(fwd, camera.up).normalize();
+  const pos = uniforms.uFlashPos.value.copy(camera.position).addScaledVector(right, 0.22 * u).addScaledVector(camera.up, -0.16 * u);
+  uniforms.uFlashDir.value.copy(flashDir);
+  flashSpot.position.copy(pos);
+  flashSpot.target.position.copy(pos).add(flashDir);
+}
+
 // ---------- animation ----------
-let swaying = true, swayT = 0, last = performance.now();
+let swaying = true, swayT = 0, last = performance.now(), shownCount = 0;
 let interacting = false, swayAmt = 0;
 const swayOff = new THREE.Vector3(), swayUp = new THREE.Vector3();
 controls.addEventListener('start', () => { interacting = true; });
@@ -489,6 +726,10 @@ const fwd = new THREE.Vector3(), right = new THREE.Vector3(), move = new THREE.V
 
 function frame(now) {
   const dt = Math.min(0.05, (now - last) / 1000); last = now;
+  if (!window.__manual) tick(dt);
+  requestAnimationFrame(frame);
+}
+function tick(dt) {
   if (keys.size && home) {
     camera.getWorldDirection(fwd);
     right.crossVectors(fwd, camera.up).normalize();
@@ -521,9 +762,31 @@ function frame(now) {
   } else swayOff.set(0, 0, 0);
   camera.position.add(swayOff);
   camera.lookAt(controls.target);
+  clock += dt; uniforms.uTime.value = clock;
+  balls.step(dt);
+  paint.step(dt, balls.unit);
+  uniforms.uBallCount.value = balls.fill(uniforms.uBalls.value);
+  uniforms.uGlowCount.value = balls.fillGlow(uniforms.uGlowPos.value, uniforms.uGlowCol.value);
+  updateFlash(dt);
+  const inPlay = balls.count;
+  if (inPlay !== shownCount) { shownCount = inPlay; $('ballCount').textContent = inPlay ? `${inPlay} in play` : ''; if (!inPlay) restoreDark(); }
   renderer.render(scene, camera);
-  requestAnimationFrame(frame);
 }
+// Hooks for scripted recording: set window.__manual and call tick(dt) to render
+// one frame at a time at any size, independent of the display.
+window.__demo = {
+  THREE, P, uniforms, camera, controls, lights, renderer, canvas, balls, paint,
+  tick, applyView, addLight, removeLight, syncLights, setDark, setFlash, loadSample, resetView,
+  select(i) { selected = i; drawLights(); syncLights(); },
+  point(x, y) { pointerNdc.set(x, y); pointerOver = true; },
+  setCam(pos, target) { camera.position.copy(pos).add(swayOff); controls.target.copy(target); },
+  size(w, h) {
+    renderer.setPixelRatio(1); renderer.setSize(w, h, false);
+    camera.aspect = w / h; camera.updateProjectionMatrix();
+    uniforms.uPxPerUnit.value = h / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2));
+  },
+  get scale() { return sceneScale; }, get home() { return home; },
+};
 
 // ---------- maps in and out ----------
 function setMap(type, img, url) {
