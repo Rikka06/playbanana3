@@ -1,5 +1,5 @@
-// Paint: splats that stay on the scene's surfaces (drawn by the scene shader)
-// and a short burst of flying droplets at each impact.
+// 颜料系统：停留在场景表面的飞溅斑块（由场景着色器绘制）
+// 以及每次撞击时迸发出的短暂飞散液滴粒子。
 import * as THREE from 'three';
 
 const MAX_SPLATS = 48;
@@ -38,12 +38,12 @@ export function createPaint(scene, uniforms) {
 
   return {
     get count() { return splats.length; },
-    // point and normal of the impact, rgb in 0..1 (sRGB), incoming velocity, scene unit, clock time
+    // 撞击点坐标与法线、0..1 范围的 sRGB 颜色、入射速度、场景单位尺度、时钟时间
     add(p, n, rgb, vIn, unit, time) {
       if (splats.length >= MAX_SPLATS) splats.shift();
       splats.push({ p: p.clone(), n: n.clone(), rgb, r: (0.2 + Math.random() * 0.14) * unit, seed: Math.random(), t: time });
       sync();
-      // droplets: mostly sideways along the surface, some back along the bounce
+      // 液滴飞散方向：主要沿表面侧向飞溅，部分沿反弹方向回弹
       refl.copy(vIn).addScaledVector(n, -2 * vIn.dot(n)).normalize();
       mat.size = 0.045 * unit;
       tmp.setRGB(rgb[0], rgb[1], rgb[2], THREE.SRGBColorSpace);

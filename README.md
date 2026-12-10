@@ -1,86 +1,86 @@
 # playbanana3
 
-Turn a single image into a 3D scene you can orbit, relight and throw things into, using the depth, normal and segmentation maps from Nano Banana 3.
+使用 Nano Banana 3 生成的深度图、法线图和分割图，将单张图片转换为可自由环绕浏览、重新打光并能投掷互动的 3D 场景。
 
-**Live demo: https://xikhar.github.io/playbanana3/**
+**在线演示：https://rikka06.github.io/playbanana3/** （基于上游开源项目 [xikhar/playbanana3](https://github.com/xikhar/playbanana3) 汉化）
 
-Everything runs in the browser. There is no server and no model call at view time: the page takes a picture plus its maps and rebuilds the geometry itself.
+所有计算均在浏览器本地完成，无需后端服务器，查看时也不会调用任何模型：网页会直接读取图片与各类贴图并自行重建 3D 几何体。
 
-## What you can do
+## 你可以做什么
 
-- **Look around.** Orbit, pan, zoom or fly through the scene as a surface mesh or a point cloud.
-- **Relight.** Swing the sun, dim it, and add up to eight coloured point lights that you drag around in 3D. Shadows are ray-marched against the scene's own depth map, with specular highlights from the normals.
-- **Throw basketballs** (`B`). They bounce off the reconstructed surfaces, collide with each other, roll to rest and cast soft shadows.
-- **Throw paintballs** (`P`). Each one bursts into a splat with spikes, flying droplets and drips that run down walls.
-- **Throw glow balls** (`G`). Each has a random colour and lights the room around it as it bounces.
-- **Use a flashlight** (`F`). A spotlight that follows the pointer through a darkened room.
-- **Export GLB.** Save the reconstructed surface as a binary glTF with normals and vertex colours, to open in Blender or any glTF viewer.
-- **Drop in your own maps.** Drag a picture and its maps anywhere on the page; they are sorted into the right slots automatically.
+- **自由环视**：以表面网格或点云形式，对场景进行环绕旋转、平移、缩放或第一人称飞行漫游。
+- **重新打光**：调节太阳光角度与强弱，还可添加最多 8 个彩色点光源并在 3D 空间中拖拽移动。阴影基于场景自身的深度图进行光线步进（Ray-marching）计算，并结合法线贴图呈现高光反射。
+- **投掷篮球**（`B`）：篮球会在重建后的表面上弹跳、彼此碰撞、滚动至静止，并投下柔和阴影。
+- **投掷彩弹**（`P`）：命中表面后会爆裂成带有飞溅尖刺、飞散液滴的颜料斑块，落在墙面上还会随时间向下流淌。
+- **投掷发光球**（`G`）：每个发光球带有随机色彩，在弹跳过程中照亮周围的房间环境。
+- **使用手电筒**（`F`）：一束随鼠标指针移动的聚光灯，适合在调暗的房间中探索照明。
+- **导出 GLB**：将重建的 3D 表面导出为包含法线与顶点色的二进制 glTF（`.glb`）文件，可在 Blender 或任意 glTF 查看器中打开。
+- **拖入你自己的贴图**：将图片和对应的贴图拖放到页面任意位置，系统会自动识别并放入对应槽位。
 
-## Controls
+## 操作控制
 
-| Input | Action |
+| 操作 | 功能 |
 |---|---|
-| Drag | Orbit |
-| Right-drag / two fingers | Pan |
-| Scroll | Zoom |
-| `W` `A` `S` `D` `Q` `E` | Fly |
-| `B` / `G` / `P` | Throw a basketball / glow ball / paintball at the pointer |
-| `F` | Toggle the flashlight |
-| `Esc` | Stop click-to-throw |
+| 左键拖拽 | 环绕旋转视角 |
+| 右键拖拽 / 双指拖动 | 平移视角 |
+| 滚轮 | 缩放视角 |
+| `W` `A` `S` `D` `Q` `E` | 飞行移动 |
+| `B` / `G` / `P` | 向指针方向投掷篮球 / 发光球 / 彩弹 |
+| `F` | 开关手电筒 |
+| `Esc` | 退出点击投掷模式 |
 
-The Play buttons in the sidebar arm the mouse instead: click, or hold, in the scene to throw.
+点击侧边栏「互动玩法」中的按钮可进入鼠标瞄准模式：在场景中单击或长按即可连续投掷。
 
-## Run it locally
+## 本地运行
 
 ```bash
 npm install
 npm run dev
 ```
 
-Then open http://localhost:5183. `npm run build` writes a static site to `dist/`.
+随后在浏览器打开 `http://localhost:5183`。执行 `npm run build` 可将静态站点构建输出至 `dist/` 目录。
 
-## Using your own images
+## 使用你自己的图片
 
-Each scene is one picture plus maps of the same view. Only colour and depth are required.
+每个场景由一张彩色原图及同视角下的若干贴图组成，其中仅彩色图和深度图为必需项：
 
-| Map | Needed | Used for |
+| 贴图 | 是否必需 | 用途 |
 |---|---|---|
-| Colour | yes | The picture itself |
-| Depth | yes | Geometry, collisions, shadows |
-| Normals | no | Sharper geometry, lighting, depth offset correction |
-| Segments | no | Segments view and showing objects only |
-| Background + its depth | no | Filling the holes behind foreground objects |
+| 彩色图 (Colour) | 是 | 场景原始画面 |
+| 深度图 (Depth) | 是 | 重建几何体、物理碰撞、阴影计算 |
+| 法线图 (Normals) | 否 | 锐化几何细节、光照高光、修正深度偏移 |
+| 分割图 (Segments) | 否 | 分割视图及仅显示分割物体 |
+| 背景图 + 背景深度图 | 否 | 填补前景物体遮挡造成的背后空洞 |
 
-The bundled samples were made with Nano Banana 3 on [fal](https://fal.ai): `google/nano-banana-3` for the picture, `google/nano-banana-3/dense-perception` for metric depth, surface normals and instance segmentation, and `google/nano-banana-3/layer-decomposition` for the emptied background. Grayscale depth maps from other models also work; pick the encoding under Geometry.
+内置示例均使用 [fal](https://fal.ai) 上的 Nano Banana 3 模型生成：`google/nano-banana-3` 用于生成原图，`google/nano-banana-3/dense-perception` 用于生成真实尺度深度、表面法线与实例分割，`google/nano-banana-3/layer-decomposition` 用于生成去除前景后的背景层。其他模型生成的灰度深度图同样支持，可在「几何体」面板中选择对应的深度编码格式。
 
-Scenes shot from inside a room or down a corridor work best, because most surfaces face the camera. Wide landscape views tear more when you orbit.
+室内房间或走廊视角拍摄的场景效果最佳，因为大多数表面都朝向相机；开阔的风景照在大幅度旋转视角时边缘更容易出现撕裂。
 
-## How it works
+## 工作原理
 
-1. **Decode depth.** Nano Banana 3 encodes metric depth as a colour path through the RGB cube. The viewer projects each pixel back onto that path and converts the position to metres.
-2. **Fix the offset.** Depth from a single image is only right up to a scale and shift. The shift is estimated by comparing depth slopes with the slopes the normal map predicts.
-3. **Refine with normals.** A screened Poisson solve pulls the depth surface towards the normals while keeping real depth edges.
-4. **Mesh it.** Pixels become a grid mesh, cut where depth jumps. The optional background layer is fitted behind the foreground to fill the gaps.
-5. **Light and play.** One shader does relighting, shadows, paint, glow light and the flashlight. Balls collide with the depth map as seen from the original camera, treating each nearby pixel as a small tangent plane.
+1. **解码深度**：Nano Banana 3 将真实尺度深度编码为穿过 RGB 立方体的一条色彩路径。查看器将每个像素投影回该路径，并换算为以米为单位的深度。
+2. **修正偏移**：单图估计的深度通常只在尺度和偏移量上准确。程序通过对比深度斜率与法线贴图预测的斜率，自动估算并修正深度偏移。
+3. **法线细化**：通过带筛选的泊松方程（Screened Poisson）求解，将深度表面拉向法线方向，同时保留真实的深度边缘断层。
+4. **网格重建**：将像素构建为网格曲面，并在深度跳变处断开；若提供了背景层，则将其拟合到前景后方以填补遮挡空洞。
+5. **光照与物理**：单个着色器统一完成重打光、阴影、颜料飞溅、发光球照明与手电筒效果。球体则以原相机视角下的深度图作为碰撞体，将附近像素视作微小的切平面进行碰撞检测。
 
-## Layout
+## 目录结构
 
 ```
-index.html         sidebar and canvas
-src/main.js        scene building, shader, lights, controls
-src/maps.js        map loading, depth decoding, refinement
-src/balls.js       ball physics
-src/paint.js       paint splats and droplets
-public/samples/    twelve sample scenes with their maps
+index.html         侧边栏界面与画布容器
+src/main.js        场景构建、着色器、光源与交互控制
+src/maps.js        贴图加载、深度解码与法线细化
+src/balls.js       球体物理引擎
+src/paint.js       彩弹飞溅斑块与飞散液滴
+public/samples/    十二组内置示例场景及其贴图
 ```
 
-## Limits
+## 局限性
 
-- It is one view, so surfaces the camera never saw are missing and edges tear at wide orbit angles.
-- Paint splats smear on very cluttered or grazing surfaces such as bookshelves.
-- Glow balls light the scene without casting shadows.
+- 本质上仍是单视角重建，相机未拍到的背面区域会缺失，大角度旋转时边缘会产生拉伸或撕裂。
+- 在书架等极其杂乱或极度倾斜掠射的表面上，彩弹飞溅效果可能会出现拉丝变形。
+- 发光球会照亮周围场景，但自身不投射阴影。
 
-## Licence
+## 开源协议
 
 [MIT](LICENSE)

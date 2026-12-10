@@ -1,115 +1,115 @@
 <!doctype html>
-<html lang="en">
+<html lang="zh-CN">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Map to 3D</title>
+  <title>贴图转 3D</title>
   <link rel="stylesheet" href="/src/style.css">
 </head>
 <body>
   <aside id="panel">
-    <h1>Map → 3D</h1>
-    <p class="sub">Drop a picture and its Nano Banana 3 maps anywhere. They are sorted automatically. Add the emptied background and its depth to fill the holes behind objects.</p>
+    <h1>贴图 → 3D</h1>
+    <p class="sub">将图片及对应的 Nano Banana 3 贴图拖放到页面任意位置，系统会自动识别分类。添加清空前景后的背景图及其深度图，即可填补物体背后的空洞。</p>
 
     <section>
-      <h2>Samples</h2>
+      <h2>示例场景</h2>
       <div id="samples" class="chips"></div>
     </section>
 
     <section>
-      <h2>Maps</h2>
+      <h2>贴图槽位</h2>
       <div id="slots" class="slots"></div>
       <input id="file" type="file" accept="image/*" multiple hidden>
     </section>
 
     <section>
-      <h2>View</h2>
+      <h2>视图</h2>
       <div class="seg" id="mode">
-        <button data-v="0" class="on">Color</button>
-        <button data-v="1">Depth</button>
-        <button data-v="2">Normals</button>
-        <button data-v="3">Segments</button>
+        <button data-v="0" class="on">彩色</button>
+        <button data-v="1">深度</button>
+        <button data-v="2">法线</button>
+        <button data-v="3">分割</button>
       </div>
       <div class="seg" id="surface">
-        <button data-v="mesh" class="on">Surface</button>
-        <button data-v="points">Points</button>
+        <button data-v="mesh" class="on">表面网格</button>
+        <button data-v="points">点云</button>
       </div>
-      <label class="row"><span>Detail</span>
+      <label class="row"><span>精细度</span>
         <select id="detail">
-          <option value="320">Low</option>
-          <option value="512">Medium</option>
-          <option value="720">High</option>
-          <option value="1024" selected>Very high</option>
-          <option value="1440">Ultra</option>
+          <option value="320">低</option>
+          <option value="512">中</option>
+          <option value="720">高</option>
+          <option value="1024" selected>极高</option>
+          <option value="1440">超高</option>
         </select>
       </label>
-      <label class="row"><span>Point size</span><input id="psize" type="range" min="0.5" max="4" step="0.1" value="1.6"></label>
-      <label class="check"><input id="isolate" type="checkbox"> Show segmented objects only</label>
-      <label class="check"><input id="showFg" type="checkbox" checked> Show foreground objects</label>
-      <label class="check"><input id="sway" type="checkbox" checked> Sway camera</label>
+      <label class="row"><span>点大小</span><input id="psize" type="range" min="0.5" max="4" step="0.1" value="1.6"></label>
+      <label class="check"><input id="isolate" type="checkbox"> 仅显示分割物体</label>
+      <label class="check"><input id="showFg" type="checkbox" checked> 显示前景物体</label>
+      <label class="check"><input id="sway" type="checkbox" checked> 相机微晃</label>
     </section>
 
     <section>
-      <h2>Geometry</h2>
-      <label class="row"><span>Depth encoding</span>
+      <h2>几何体</h2>
+      <label class="row"><span>深度编码</span>
         <select id="encoding">
-          <option value="auto" selected>Auto</option>
-          <option value="rainbow">Rainbow, metric (NB3)</option>
-          <option value="gray-near">Gray, white = near</option>
-          <option value="gray-far">Gray, white = far</option>
+          <option value="auto" selected>自动识别</option>
+          <option value="rainbow">彩虹色，真实尺度 (NB3)</option>
+          <option value="gray-near">灰度图，白色 = 近</option>
+          <option value="gray-far">灰度图，白色 = 远</option>
         </select>
       </label>
-      <label class="check"><input id="shiftFix" type="checkbox" checked> Correct depth offset with normals</label>
-      <label class="row"><span>Gray depth range <b id="rangeV"></b></span><input id="range" type="range" min="2" max="120" step="0.1" value="25"></label>
-      <label class="row"><span>Gray depth curve</span>
-        <select id="curve"><option value="log" selected>Logarithmic</option><option value="linear">Linear</option></select>
+      <label class="check"><input id="shiftFix" type="checkbox" checked> 使用法线修正深度偏移</label>
+      <label class="row"><span>灰度深度范围 <b id="rangeV"></b></span><input id="range" type="range" min="2" max="120" step="0.1" value="25"></label>
+      <label class="row"><span>灰度深度曲线</span>
+        <select id="curve"><option value="log" selected>对数</option><option value="linear">线性</option></select>
       </label>
-      <label class="row"><span>Field of view <b id="fovV"></b></span><input id="fov" type="range" min="20" max="110" step="1" value="60"></label>
-      <label class="row"><span>Edge cut <b id="edgeV"></b></span><input id="edge" type="range" min="0.02" max="0.6" step="0.01" value="0.08"></label>
-      <label class="row"><span>Refine with normals</span><input id="refine" type="range" min="0" max="1" step="0.05" value="0.7"></label>
-      <label class="row"><span>Smoothing</span><input id="smooth" type="range" min="0" max="5" step="1" value="2"></label>
-      <label class="row"><span>Sky</span>
-        <select id="sky"><option value="backdrop" selected>Far backdrop</option><option value="hide">Hide</option></select>
+      <label class="row"><span>视场角 (FOV) <b id="fovV"></b></span><input id="fov" type="range" min="20" max="110" step="1" value="60"></label>
+      <label class="row"><span>边缘裁切 <b id="edgeV"></b></span><input id="edge" type="range" min="0.02" max="0.6" step="0.01" value="0.08"></label>
+      <label class="row"><span>法线细化强度</span><input id="refine" type="range" min="0" max="1" step="0.05" value="0.7"></label>
+      <label class="row"><span>平滑次数</span><input id="smooth" type="range" min="0" max="5" step="1" value="2"></label>
+      <label class="row"><span>天空处理</span>
+        <select id="sky"><option value="backdrop" selected>远景背景</option><option value="hide">隐藏</option></select>
       </label>
     </section>
 
     <section>
-      <h2>Light</h2>
-      <label class="row"><span>Relight</span><input id="relight" type="range" min="0" max="1" step="0.01" value="0"></label>
-      <label class="row"><span>Shadows</span><input id="shadow" type="range" min="0" max="1" step="0.05" value="0.7"></label>
-      <label class="row"><span>Specular</span><input id="spec" type="range" min="0" max="1.5" step="0.05" value="0.35"></label>
-      <label class="row"><span>Sun strength</span><input id="sun" type="range" min="0" max="2" step="0.05" value="1"></label>
-      <label class="row"><span>Sun angle</span><input id="langle" type="range" min="-180" max="180" step="1" value="40"></label>
+      <h2>光照</h2>
+      <label class="row"><span>重打光强度</span><input id="relight" type="range" min="0" max="1" step="0.01" value="0"></label>
+      <label class="row"><span>阴影强度</span><input id="shadow" type="range" min="0" max="1" step="0.05" value="0.7"></label>
+      <label class="row"><span>高光强度</span><input id="spec" type="range" min="0" max="1.5" step="0.05" value="0.35"></label>
+      <label class="row"><span>太阳光强度</span><input id="sun" type="range" min="0" max="2" step="0.05" value="1"></label>
+      <label class="row"><span>太阳角度</span><input id="langle" type="range" min="-180" max="180" step="1" value="40"></label>
       <div id="lights" class="lights"></div>
-      <button id="addLight" class="wide">+ Add light</button>
-      <p id="lightHint" class="help" style="display:none">Click a light in the view to select it, then drag its arrows to move it along an axis, the small squares to slide it on a plane, or the centre to move it freely.</p>
+      <button id="addLight" class="wide">+ 添加点光源</button>
+      <p id="lightHint" class="help" style="display:none">点击视图中的光源将其选中，随后可拖动箭头沿单轴移动、拖动小方块在平面内滑动，或拖动中心点自由移动。</p>
     </section>
 
     <section>
-      <h2>Play</h2>
+      <h2>互动玩法</h2>
       <div class="seg">
-        <button id="throwBasket">Basketballs · B</button>
-        <button id="throwGlow">Glow balls · G</button>
-        <button id="throwPaint">Paintballs · P</button>
+        <button id="throwBasket">篮球 · B</button>
+        <button id="throwGlow">发光球 · G</button>
+        <button id="throwPaint">彩弹 · P</button>
       </div>
-      <button id="flash" class="wide">Flashlight · F</button>
-      <label class="row"><span>Darken room</span><input id="dark" type="range" min="0" max="1" step="0.01" value="0"></label>
+      <button id="flash" class="wide">手电筒 · F</button>
+      <label class="row"><span>调暗房间</span><input id="dark" type="range" min="0" max="1" step="0.01" value="0"></label>
       <div class="seg">
-        <button id="clearBalls">Clear balls</button>
-        <button id="clearPaint">Clear paint</button>
+        <button id="clearBalls">清除球体</button>
+        <button id="clearPaint">清除颜料</button>
       </div>
-      <p class="help"><span id="playHint">Press the key to throw one where the pointer is aiming, or pick a button and click in the scene.</span> <span id="ballCount"></span></p>
+      <p class="help"><span id="playHint">按下对应快捷键即可向指针瞄准方向投掷，或点击上方按钮后在场景中点击/长按投掷。</span> <span id="ballCount"></span></p>
     </section>
 
-    <button id="reset" class="wide">Reset view</button>
-    <button id="exportGlb" class="wide">Export GLB</button>
+    <button id="reset" class="wide">重置视角</button>
+    <button id="exportGlb" class="wide">导出 GLB</button>
     <p id="stats" class="stats"></p>
-    <p class="help">Drag to orbit · right-drag or two fingers to pan · scroll to zoom · W A S D Q E to fly · B ball · G glow ball · P paintball · F flashlight</p>
+    <p class="help">左键拖拽旋转 · 右键拖拽或双指平移 · 滚轮缩放 · W A S D Q E 飞行移动 · B 篮球 · G 发光球 · P 彩弹 · F 手电筒</p>
   </aside>
   <main id="stage">
     <canvas id="gl"></canvas>
-    <div id="empty">Drop images here, or pick a sample</div>
-    <div id="drop">Drop to load</div>
+    <div id="empty">将图片拖放到此处，或选择一个示例场景</div>
+    <div id="drop">松开以加载图片</div>
   </main>
   <script type="module" src="/src/main.js"></script>
 </body>

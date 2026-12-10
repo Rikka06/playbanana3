@@ -7,14 +7,14 @@ import { TYPES, loadImage, rasterize, classify, decodeDepth, smoothDepth, normal
 
 const $ = id => document.getElementById(id);
 const SAMPLES = {
-  'Kyoto alley': 'alley', 'Library': 'library', 'Greenhouse': 'greenhouse', 'Spaceship': 'spaceship',
-  'Souk': 'souk', 'Attic studio': 'attic',
-  'Ice cave': 'icecave', 'Wine cellar': 'cellar', 'Yurt': 'yurt', 'Observatory': 'observatory', 'Round cottage': 'cottage', 'Basketball room': 'court',
+  '京都小巷': 'alley', '图书馆': 'library', '温室': 'greenhouse', '太空船': 'spaceship',
+  '集市': 'souk', '阁楼画室': 'attic',
+  '冰洞': 'icecave', '酒窖': 'cellar', '蒙古包': 'yurt', '天文台': 'observatory', '圆形小屋': 'cottage', '室内篮球场': 'court',
 };
-const LABEL = { color: 'Color', depth: 'Depth', normals: 'Normals', segments: 'Segments',
-  background: 'Background', bgdepth: 'Background depth' };
+const LABEL = { color: '彩色图', depth: '深度图', normals: '法线图', segments: '分割图',
+  background: '背景图', bgdepth: '背景深度' };
 
-// ---------- state ----------
+// ---------- 状态 ----------
 const maps = { color: null, depth: null, normals: null, segments: null, background: null, bgdepth: null }; // {img, url}
 const P = {
   mode: 0, surface: 'mesh', detail: 1024, psize: 1.6, isolate: false, sway: true,
@@ -22,7 +22,7 @@ const P = {
   dark: 0, relight: 0, langle: 40, sun: 1, shadow: 0.7, spec: 0.35, refine: 0.7, showFg: true, shiftFix: true,
 };
 
-// ---------- three ----------
+// ---------- Three.js 初始化 ----------
 const canvas = $('gl');
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, preserveDrawingBuffer: true });
 renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
@@ -41,11 +41,11 @@ const uniforms = {
   uLCount: { value: 0 }, uLRange: { value: 1 },
   uLPos: { value: Array.from({ length: 8 }, () => new THREE.Vector3()) },
   uLCol: { value: Array.from({ length: 8 }, () => new THREE.Vector3()) },
-  // shadows are ray-marched against the scene's own depth map, seen from the original camera
+  // 阴影基于原相机视角下的场景深度图进行光线步进计算
   uDepth: { value: null }, uDSize: { value: new THREE.Vector2(1, 1) }, uF: { value: 1 },
   uShadow: { value: 0.7 }, uSpec: { value: 0.35 }, uReach: { value: 5 },
   uBallCount: { value: 0 }, uBalls: { value: Array.from({ length: 32 }, () => new THREE.Vector4()) },
-  // play: room darkness, glowing balls, flashlight, paint
+  // 互动玩法：房间暗度、发光球、手电筒、颜料飞溅
   uDark: { value: 0 }, uTime: { value: 0 },
   uGlowCount: { value: 0 }, uGlowRange: { value: 1 },
   uGlowPos: { value: Array.from({ length: 16 }, () => new THREE.Vector3()) },
@@ -93,14 +93,12 @@ const material = new THREE.ShaderMaterial({
     uniform int uSplatCount; uniform vec4 uSplatPR[48]; uniform vec4 uSplatCS[48]; uniform vec4 uSplatNB[48];
     varying vec3 vBase; varying vec3 vN; varying vec3 vPos; varying float vHide; varying float vLit;
 
-    // March from the surface towards the light. Each step is projected back into the
-    // original photo; if the depth map says something sits in front of that step
-    // (within a plausible thickness), the light is blocked.
+    // 从表面向光源方向步进采样。每一步投影回原始照片，
+    // 若深度图显示该位置前方存在物体（在合理厚度范围内），则判定光线被遮挡。
     float shadow(vec3 P0, vec3 n, vec3 toLight, float jitter) {
       if (uShadow <= 0.0) return 1.0;
       float occ = 0.0;
-      // start a little off the surface, so a flat wall does not shadow itself
-      // through the small errors in its own depth
+      // 稍微离开表面再开始步进，避免平坦墙面因自身深度微小误差而自遮挡
       vec3 P = P0 + n * (0.03 * max(-P0.z, 0.2));
       float prevBehind = 0.0, prevD = -1.0;
       for (int i = 0; i < 32; i++) {
@@ -114,16 +112,14 @@ const material = new THREE.ShaderMaterial({
         if (d <= 0.0) { prevD = -1.0; continue; }
         float behind = zs - d;
         float lo = 0.04 * d, hi = 0.10 * d + 0.3;
-        // Blocked if this step sits just behind the surface, or if the ray went
-        // from in front of a surface to behind that same surface since the last
-        // step (it passed through a wall, however far it has travelled since).
+        // 若当前步位于表面后方，或射线从上一步的表面前方穿过到了同一表面后方
+        // （无论之后走了多远，都说明穿过了墙体），则判定为被遮挡。
         bool crossed = prevD > 0.0 && prevBehind <= lo && behind > lo && abs(d - prevD) < 0.3 * d;
         if (crossed) occ = 1.0;
         else if (behind > lo && behind < hi) occ = max(occ, smoothstep(lo, lo * 3.0, behind));
         prevBehind = behind; prevD = d;
       }
-      // basketballs: how close does the light ray pass to each ball? A wide
-      // falloff around the ball's edge gives a soft-edged shadow.
+      // 篮球阴影：计算光线距离每个球体的最近距离，球体边缘的宽衰减产生柔和阴影。
       float len = length(toLight);
       vec3 dir = toLight / max(len, 1e-5);
       for (int i = 0; i < 32; i++) {
@@ -140,16 +136,15 @@ const material = new THREE.ShaderMaterial({
 
     float h11(float x) { return fract(sin(x * 91.3458) * 47453.5453); }
 
-    // How much of a paint splat covers this point. The splat lives in the plane
-    // it hit: a lumpy blob with spikes, a ring of thrown droplets around it and,
-    // on walls, drips that run down as the splat ages.
+    // 计算当前点被颜料飞溅斑块覆盖的程度。斑块附着在命中的平面上：
+    // 包含带尖刺的不规则中心团块、周围一圈飞散小液滴，以及在墙面上随时间向下流淌的滴痕。
     float splat(vec3 p, vec4 pr, vec4 nb, float seed) {
       vec3 d = p - pr.xyz; float R = pr.w;
       if (dot(d, d) > 12.0 * R * R) return 0.0;
       vec3 sn = nb.xyz;
       float h = dot(d, sn) / R;
       if (abs(h) > 0.9) return 0.0;
-      vec3 gt = vec3(0.0, -1.0, 0.0) + sn * sn.y;          // gravity, along the surface
+      vec3 gt = vec3(0.0, -1.0, 0.0) + sn * sn.y;          // 沿表面方向的重力投影
       float wall = length(gt);
       vec3 dn = wall > 0.05 ? gt / wall : normalize(cross(sn, vec3(1.0, 0.0, 0.0)));
       vec3 ax = cross(dn, sn);
@@ -179,7 +174,7 @@ const material = new THREE.ShaderMaterial({
           float L = (0.5 + 2.6 * h11(seed * 5.0 + fk * 1.3)) * run;
           float w = 0.05 + 0.06 * h11(seed * 7.0 + fk);
           vec2 e = q - vec2(x, clamp(q.y, -L, 0.0));
-          float wd = w * (0.75 + 0.45 * smoothstep(-L + 0.25, -L, q.y)); // a fatter bead at the tip
+          float wd = w * (0.75 + 0.45 * smoothstep(-L + 0.25, -L, q.y)); // 液滴末端略微膨大
           cov = max(cov, 1.0 - smoothstep(wd * 0.7, wd, length(e)));
         }
       }
@@ -226,7 +221,7 @@ const material = new THREE.ShaderMaterial({
           col = mix(base, base * diff + spec * shine, uRelight);
         }
         col *= 1.0 - 0.96 * uDark;
-        // light that works whether or not Relight is on: glowing balls and the flashlight
+        // 无论是否开启重打光都生效的光源：发光球与手电筒
         vec3 extra = vec3(0.0), espec = vec3(0.0);
         for (int i = 0; i < 16; i++) {
           if (i >= uGlowCount) break;
@@ -272,12 +267,12 @@ function resize() {
 }
 new ResizeObserver(resize).observe(canvas.parentElement);
 
-// ---------- geometry ----------
-// Turn one depth layer into a point set and a triangle surface.
+// ---------- 几何体构建 ----------
+// 将单个深度图层转换为点云和三角网格表面。
 function makeLayer(o) {
   const { W, H, L, f, logR, include, breaks, metric } = o, N = W * H;
   const { bR, bD } = breaks;
-  // a pixel cut off from both neighbours along an axis is a stray blend of near and far
+  // 若像素沿某一坐标轴与两侧邻居均断开，则说明它是近景与远景边缘混合产生的孤立噪点
   const index = new Int32Array(N).fill(-1);
   let count = 0;
   for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
@@ -327,7 +322,7 @@ function makeLayer(o) {
     const n = g.attributes.normal.array;
     for (let i = 0; i < count; i++) {
       if (!derive[i]) continue;
-      const i3 = i * 3, s = n[i3 + 2] < 0 ? -1 : 1; // face the original camera
+      const i3 = i * 3, s = n[i3 + 2] < 0 ? -1 : 1; // 朝向原相机
       nrm[i3] = n[i3] * s; nrm[i3 + 1] = n[i3 + 1] * s; nrm[i3 + 2] = n[i3 + 2] * s;
     }
     g.dispose();
@@ -360,7 +355,7 @@ function build(keepView) {
   const ras = (m, smooth) => m ? rasterize(m.img, W, H, smooth) : null;
   const col = ras(maps.color, true), dep = ras(maps.depth, false), nor = ras(maps.normals, false);
   const seg = ras(maps.segments, false), bcol = ras(maps.background, true), bdep = ras(maps.bgdepth, false);
-  // decode a depth map to u (0 near .. 1 far end of the scale, NaN unusable, Infinity sky)
+  // 将深度图解码为 u（0 近 .. 1 远端，NaN 表示无效，Infinity 表示天空）
   const decode = (data) => {
     const d = decodeDepth(data, N, P.encoding);
     return { u: P.smooth > 0 ? smoothDepth(d.u, W, H, P.smooth) : d.u, mode: d.mode };
@@ -372,8 +367,7 @@ function build(keepView) {
   const g = nor && dep ? normalGradients(nor, W, H, f) : null;
 
   let fitNote = '';
-  // rainbow maps decode straight to metres; gray maps have no scale, so the
-  // depth range and curve controls apply to those only
+  // 彩虹深度图直接解码为米制单位；灰度图没有绝对尺度，因此深度范围与曲线设置仅对其生效
   const metric = encoding === 'rainbow';
   const logR = Math.log(P.range), T = Math.log(1 + P.edge) * (metric ? 1 : logR / Math.log(25));
 
@@ -395,20 +389,20 @@ function build(keepView) {
   };
   let L = D ? toLog(D) : new Float32Array(N).fill(logR * 0.5);
 
-  // correct the depth map's offset so its slopes agree with the normals
+  // 修正深度图的整体偏移，使其斜率与法线图一致
   let shift = 0;
   if (metric && g && P.shiftFix) {
     const c = estimateShift(L, g, W, H);
     if (c) {
       let zMin = Infinity;
       for (let p = 0; p < N; p++) if (L[p] === L[p] && L[p] < zMin) zMin = L[p];
-      shift = Math.max(0.1 - Math.exp(zMin), Math.min(10, c.shift)); // never push anything behind the camera
+      shift = Math.max(0.1 - Math.exp(zMin), Math.min(10, c.shift)); // 切勿将任何像素推到相机背后
       for (let p = 0; p < N; p++) if (L[p] === L[p]) L[p] = Math.log(Math.exp(L[p]) + shift);
-      fitNote = ` · depth offset ${shift >= 0 ? '+' : ''}${shift.toFixed(1)} m from normals`;
+      fitNote = ` · 法线修正深度偏移 ${shift >= 0 ? '+' : ''}${shift.toFixed(1)} m`;
     }
   }
 
-  // normals sharpen the depth and tell real breaks from steep but continuous surfaces
+  // 利用法线锐化深度细节，并区分真实断层与陡峭但连续的表面
   const refined = g && P.refine > 0;
   if (refined) L = refineWithNormals(L, W, H, g, P.refine, T);
 
@@ -416,17 +410,17 @@ function build(keepView) {
   let note = '';
   if (bcol && bdep && dep) {
     const B = fitBackground(L, toLog(decode(bdep)).map(v => v === v ? Math.log(Math.max(0.05, Math.exp(v) + shift)) : v), col, bcol, W, H);
-    // background: the scene itself where nothing is in front, the filled-in layer elsewhere
+    // 背景层：无前景遮挡处沿用主场景，被遮挡区域使用填补后的背景层
     const gb = g ? { gx: Float32Array.from(g.gx), gy: Float32Array.from(g.gy) } : null;
     if (gb) for (let p = 0; p < N; p++) if (B.mask[p]) { gb.gx[p] = 0; gb.gy[p] = 0; }
     const bg = makeLayer({ W, H, L: B.Lbg, f, logR, metric, color: shown, altColor: bcol, altMask: B.mask, nor, seg,
       breaks: findBreaks(B.Lbg, W, H, gb, T) });
     const fg = makeLayer({ W, H, L, f, logR, metric, include: B.raw, color: shown, nor, seg, breaks: findBreaks(L, W, H, g, T) });
     layers.push({ ...bg, role: 'bg' }, { ...fg, role: 'fg' });
-    note = ` · background fills ${Math.round(B.covered * 100)}% behind objects`;
+    note = ` · 背景已填补物体后方 ${Math.round(B.covered * 100)}% 区域`;
   } else {
     layers.push({ ...makeLayer({ W, H, L, f, logR, metric, color: shown, nor, seg, breaks: findBreaks(L, W, H, g, T) }), role: 'all' });
-    if (bcol || bdep) note = ' · background needs both its picture and its depth';
+    if (bcol || bdep) note = ' · 背景层需要同时提供背景图和背景深度图';
   }
   for (const l of layers) scene.add(l.points, l.surface);
 
@@ -435,7 +429,7 @@ function build(keepView) {
   zs.sort((a, b) => a - b);
   const zMed = zs.length ? zs[zs.length >> 1] : 5;
   sceneScale = zMed;
-  // start where the picture was taken, with a matching lens, so the first view is the photo itself
+  // 从拍摄位置和匹配焦距开始，使初始视角与原照片完全一致
   home = { pos: new THREE.Vector3(0, 0, 0), target: new THREE.Vector3(0, 0, -zMed) };
   const vfov = 2 * Math.atan(Math.tan(THREE.MathUtils.degToRad(P.fov) / 2) * H / W);
   const fit = 2 * Math.atan(Math.tan(THREE.MathUtils.degToRad(P.fov) / 2) / camera.aspect);
@@ -447,7 +441,7 @@ function build(keepView) {
   if (!keepView) resetView();
 
   uniforms.uHasSeg.value = seg ? 1 : 0;
-  // depth as seen from the original camera, for shadow marching
+  // 原相机视角下的深度纹理，供阴影光线步进使用
   const zTex = new Float32Array(N);
   for (let p = 0; p < N; p++) zTex[p] = L[p] === L[p] ? Math.exp(L[p]) : 0;
   if (uniforms.uDepth.value) uniforms.uDepth.value.dispose();
@@ -455,17 +449,22 @@ function build(keepView) {
   tex.minFilter = tex.magFilter = THREE.NearestFilter; tex.needsUpdate = true;
   uniforms.uDepth.value = tex; uniforms.uDSize.value.set(W, H); uniforms.uF.value = f;
   uniforms.uReach.value = zMed * 1.5;
-  // the same depth surface is what the basketballs bounce off
+  // 篮球同样以此深度表面作为弹跳碰撞体
   if (!keepView) { balls.clear(); paint.clear(); }
   balls.setSurface({ z: zTex, W, H, f, unit: metric ? 1 : zMed / 4 });
   uniforms.uGlowRange.value = 1.1 * balls.unit;
   applyView();
   const count = layers.reduce((a, l) => a + l.count, 0), tris = layers.reduce((a, l) => a + l.tris, 0);
   const ms = Math.round(performance.now() - t0);
+  const encText = encoding === 'none'
+    ? '暂无深度图（平面）'
+    : metric
+      ? `真实尺度深度 ${zs[0].toFixed(1)}–${zs[zs.length - 1].toFixed(0)} m`
+      : (encoding === 'gray-near' ? '灰度深度（白近）' : '灰度深度（白远）');
   $('stats').textContent =
-    `${count.toLocaleString()} points · ${tris.toLocaleString()} triangles · ${W}×${H} · ` +
-    `${encoding === 'none' ? 'no depth map yet, flat sheet' : metric ? 'metric depth ' + zs[0].toFixed(1) + '–' + zs[zs.length - 1].toFixed(0) + ' m' : encoding + ' depth'} · ` +
-    `${nor ? (refined ? 'refined with normals' : 'map normals') : 'derived normals'}${fitNote}${note} · ${ms} ms`;
+    `${count.toLocaleString()} 个顶点 · ${tris.toLocaleString()} 个三角形 · ${W}×${H} · ` +
+    `${encText} · ` +
+    `${nor ? (refined ? '法线细化' : '贴图法线') : '推导法线'}${fitNote}${note} · ${ms} ms`;
   window.__cloud = { count, triangles: tris, W, H, encoding, zMed, layers: layers.map(l => l.role), refined };
 }
 
@@ -495,8 +494,8 @@ function resetView() {
   swayT = 0; swayOff.set(0, 0, 0);
 }
 
-// ---------- lights ----------
-// Coloured point lights you can add, recolour, delete and drag around the scene.
+// ---------- 点光源 ----------
+// 可在场景中添加、修改颜色、删除及拖拽移动的彩色点光源。
 const LIGHT_COLORS = ['#ffb347', '#6ec6ff', '#ff6b9d', '#9dff8a', '#c79bff', '#fff2cc', '#ff7043', '#40e0d0'];
 const lights = []; // {color, strength, gizmo}
 const gizmoGeo = new THREE.SphereGeometry(1, 20, 14);
@@ -524,7 +523,7 @@ function addLight() {
     new THREE.MeshBasicMaterial({ color: 0xffffff, wireframe: true, depthTest: false, transparent: true, opacity: 0.35 }));
   ring.renderOrder = 10; gizmo.add(ring);
   gizmo.renderOrder = 11;
-  // drop it a little in front of the viewer, each new one offset so they do not stack
+  // 放置在观察者前方稍远处，每个新光源略微错开以免重叠
   const dir = new THREE.Vector3(); camera.getWorldDirection(dir);
   const side = new THREE.Vector3().crossVectors(dir, camera.up).normalize();
   gizmo.position.copy(camera.position).addScaledVector(dir, sceneScale * 0.75)
@@ -532,7 +531,7 @@ function addLight() {
   scene.add(gizmo);
   lights.push({ color, strength: 1, gizmo });
   selected = lights.length - 1;
-  if (P.relight < 0.05) { P.relight = 0.85; $('relight').value = 0.85; } // otherwise the new light would do nothing
+  if (P.relight < 0.05) { P.relight = 0.85; $('relight').value = 0.85; } // 否则新添加的灯光不会生效
   swaying = false;
   drawLights(); applyView();
 }
@@ -550,9 +549,9 @@ function drawLights() {
   lights.forEach((l, i) => {
     const row = document.createElement('div');
     row.className = 'light' + (i === selected ? ' sel' : '');
-    row.innerHTML = `<input type="color" value="${l.color}" title="Colour">
-      <input type="range" min="0" max="3" step="0.05" value="${l.strength}" title="Strength">
-      <button title="Delete light">×</button>`;
+    row.innerHTML = `<input type="color" value="${l.color}" title="颜色">
+      <input type="range" min="0" max="3" step="0.05" value="${l.strength}" title="强度">
+      <button title="删除光源">×</button>`;
     const [col, str, del] = row.children;
     col.addEventListener('input', () => { l.color = col.value; syncLights(); });
     str.addEventListener('input', () => { l.strength = +str.value; syncLights(); });
@@ -567,13 +566,12 @@ function drawLights() {
 }
 $('addLight').addEventListener('click', addLight);
 
-// Move gizmo: red/green/blue arrows slide the selected light along one axis,
-// the small squares slide it on a plane, the centre moves it freely.
+// 移动操作杆：红/绿/蓝箭头沿单轴滑动选中光源，小方块在平面内滑动，中心点自由移动。
 const gizmo3d = new TransformControls(camera, canvas);
 gizmo3d.setMode('translate');
 gizmo3d.setSize(0.8);
 scene.add(gizmo3d.getHelper());
-// keep one arrowhead per axis: drop the mirrored ones on the opposite side
+// 每个坐标轴仅保留一个箭头：移除负半轴对称的箭头
 {
   const t = gizmo3d._gizmo.gizmo.translate, drop = [];
   for (const m of t.children) {
@@ -590,7 +588,7 @@ function attachGizmo() {
   if (selected >= 0 && lights[selected]) gizmo3d.attach(lights[selected].gizmo); else gizmo3d.detach();
 }
 
-// clicking a light's dot in the view selects it and moves the gizmo onto it
+// 在视图中点击光源圆点即可选中并挂载移动操作杆
 const ray = new THREE.Raycaster(), ndc = new THREE.Vector2();
 function pick(e) {
   const r = canvas.getBoundingClientRect();
@@ -606,20 +604,20 @@ function pick(e) {
 canvas.addEventListener('pointerdown', e => {
   if (e.button !== 0) return;
   const i = pick(e);
-  if (i < 0 || i === selected) return; // the selected light is handled by its gizmo
+  if (i < 0 || i === selected) return; // 已选中的光源由操作杆接管交互
   e.stopImmediatePropagation(); e.preventDefault();
   selected = i; swaying = false;
   drawLights(); syncLights();
 }, true);
 
-// ---------- play: basketballs, glowing balls, paintballs, flashlight ----------
-// B / G / P throw one where the pointer is aiming (or straight ahead). The buttons
-// arm the mouse instead: click, or hold, in the scene to throw along that ray.
+// ---------- 互动玩法：篮球、发光球、彩弹、手电筒 ----------
+// B / G / P 向指针瞄准方向（或正前方）投掷一个球体；
+// 侧边栏按钮则切换为鼠标瞄准模式：在场景中点击或长按即可沿射线连续投掷。
 let clock = 0;
 const paint = createPaint(scene, uniforms);
 const balls = createBalls(scene, { onPaint: (p, n, rgb, vIn, unit) => paint.add(p, n, rgb, vIn, unit, clock) });
 window.__balls = balls; window.__u = uniforms; window.__paint = paint;
-const KINDS = { basket: ['throwBasket', 'Basketballs', 'B'], glow: ['throwGlow', 'Glow balls', 'G'], paint: ['throwPaint', 'Paintballs', 'P'] };
+const KINDS = { basket: ['throwBasket', '篮球', 'B'], glow: ['throwGlow', '发光球', 'G'], paint: ['throwPaint', '彩弹', 'P'] };
 let aimKind = null, fireTimer = 0, flashOn = false, darkBefore = null;
 const pointerNdc = new THREE.Vector2(0, 0);
 let pointerOver = false;
@@ -637,8 +635,7 @@ function setDark(v) {
   balls.setAmbient(1 - 0.93 * v);
   renderer.setClearColor(new THREE.Color(0x0d0f12).multiplyScalar(1 - 0.9 * v));
 }
-// glowing balls and the flashlight only read well in a dim room: dim it for
-// them, and put it back when they are gone
+// 发光球和手电筒在较暗的房间中效果更好：启用时自动调暗，清除或关闭后恢复原亮度
 function autoDark(v) { if (P.dark < v - 0.2) { if (darkBefore === null) darkBefore = P.dark; setDark(v); } }
 function restoreDark() { if (darkBefore !== null && !flashOn && !balls.glowCount) { setDark(darkBefore); darkBefore = null; } }
 $('dark').addEventListener('input', e => { darkBefore = null; setDark(+e.target.value); });
@@ -658,8 +655,8 @@ function setAim(kind) {
     $(id).textContent = `${label} · ${key}`;
   }
   $('playHint').textContent = kind
-    ? 'Click or hold in the scene to throw. Esc to stop.'
-    : 'Press the key to throw one where the pointer is aiming, or pick a button and click in the scene.';
+    ? '在场景中点击或长按即可投掷，按 Esc 停止。'
+    : '按下对应快捷键即可向指针瞄准方向投掷，或点击上方按钮后在场景中点击/长按投掷。';
   canvas.style.cursor = kind ? 'crosshair' : '';
 }
 for (const k in KINDS) $(KINDS[k][0]).addEventListener('click', () => setAim(aimKind === k ? null : k));
@@ -691,9 +688,8 @@ addEventListener('keydown', e => {
   else if (k === 'f' && !e.repeat) setFlash(!flashOn);
   else if (k === 'escape' && aimKind) setAim(null);
 });
-// the flashlight is held a little to the right of and below the camera, so the
-// shadows it throws are visible, and it points where the pointer is
-const flashSpot = new THREE.SpotLight(0xfff0d2, 0, 0, 0.3, 0.5, 0); // lights the balls; the scene shader does its own
+// 手电筒位于相机右下方略偏处，这样照射产生的阴影更清晰可见，光束始终指向鼠标指针位置
+const flashSpot = new THREE.SpotLight(0xfff0d2, 0, 0, 0.3, 0.5, 0); // 仅照亮球体；场景本身由着色器计算手电筒光照
 scene.add(flashSpot, flashSpot.target);
 const flashDir = new THREE.Vector3(0, 0, -1), flashRay = new THREE.Raycaster();
 let flashAmt = 0;
@@ -713,7 +709,7 @@ function updateFlash(dt) {
   flashSpot.target.position.copy(pos).add(flashDir);
 }
 
-// ---------- animation ----------
+// ---------- 动画循环 ----------
 let swaying = true, swayT = 0, last = performance.now(), shownCount = 0;
 let interacting = false, swayAmt = 0;
 const swayOff = new THREE.Vector3(), swayUp = new THREE.Vector3();
@@ -745,9 +741,8 @@ function tick(dt) {
       camera.position.add(move); controls.target.add(move); swaying = false;
     }
   }
-  // Sway is a small offset laid on top of wherever the user has put the camera,
-  // so it carries on after orbiting, panning, zooming or flying. It eases out
-  // while the mouse is held and back in on release.
+  // 微晃效果是在用户当前相机位置上叠加的细微偏移，因此旋转、平移、缩放或飞行后
+  // 依然会自然延续。鼠标按住操作时渐隐，松开后渐显。
   camera.position.sub(swayOff);
   controls.update();
   swayAmt += ((P.sway && !interacting ? 1 : 0) - swayAmt) * Math.min(1, dt * 3);
@@ -769,11 +764,10 @@ function tick(dt) {
   uniforms.uGlowCount.value = balls.fillGlow(uniforms.uGlowPos.value, uniforms.uGlowCol.value);
   updateFlash(dt);
   const inPlay = balls.count;
-  if (inPlay !== shownCount) { shownCount = inPlay; $('ballCount').textContent = inPlay ? `${inPlay} in play` : ''; if (!inPlay) restoreDark(); }
+  if (inPlay !== shownCount) { shownCount = inPlay; $('ballCount').textContent = inPlay ? `当前共有 ${inPlay} 个球体` : ''; if (!inPlay) restoreDark(); }
   renderer.render(scene, camera);
 }
-// Hooks for scripted recording: set window.__manual and call tick(dt) to render
-// one frame at a time at any size, independent of the display.
+// 脚本录屏钩子：设置 window.__manual 后调用 tick(dt)，即可按任意分辨率逐帧渲染，不受窗口尺寸限制。
 window.__demo = {
   THREE, P, uniforms, camera, controls, lights, renderer, canvas, balls, paint,
   tick, applyView, addLight, removeLight, syncLights, setDark, setFlash, loadSample, resetView,
@@ -788,7 +782,7 @@ window.__demo = {
   get scale() { return sceneScale; }, get home() { return home; },
 };
 
-// ---------- maps in and out ----------
+// ---------- 贴图导入与管理 ----------
 function setMap(type, img, url) {
   if (maps[type] && maps[type].url.startsWith('blob:')) URL.revokeObjectURL(maps[type].url);
   maps[type] = img ? { img, url } : null;
@@ -805,10 +799,10 @@ async function addFiles(files, forced) {
     try {
       const img = await loadImage(url);
       let type = forced || classify(img, file.name);
-      // two files guessed as the same kind in one drop: put the second in a free slot
+      // 一次拖入多张被识别为同类型的文件时，将第二张自动分配到空闲槽位
       if (!forced && taken.has(type)) {
-        if (type === 'color') type = 'background';        // second picture: the emptied scene
-        else if (type === 'depth') type = 'bgdepth';      // second depth map: depth of the emptied scene
+        if (type === 'color') type = 'background';        // 第二张彩色图：清空前景后的背景图
+        else if (type === 'depth') type = 'bgdepth';      // 第二张深度图：背景层深度图
         else type = TYPES.find(t => !taken.has(t) && !maps[t]) || type;
       }
       taken.add(type);
@@ -816,7 +810,7 @@ async function addFiles(files, forced) {
     } catch { URL.revokeObjectURL(url); }
   }
   document.querySelectorAll('#samples button').forEach(x => x.classList.remove('on'));
-  // a new picture or depth map is a new scene: go back to the starting view
+  // 若导入了新的彩色图或深度图，则视为全新场景并重置初始视角
   build(hadAny && !taken.has('color') && !taken.has('depth'));
 }
 
@@ -826,7 +820,7 @@ async function loadSample(dir) {
     background: 'background.jpg', bgdepth: 'bgdepth.png' };
   for (const t of TYPES) setMap(t, null);
   await Promise.all(TYPES.map(async t => {
-    try { const url = base + files[t]; setMap(t, await loadImage(url), url); } catch { /* map not in this sample */ }
+    try { const url = base + files[t]; setMap(t, await loadImage(url), url); } catch { /* 该示例不包含此贴图 */ }
   }));
   build(false);
 }
@@ -838,8 +832,8 @@ function drawSlots() {
     const el = document.createElement('div');
     el.className = 'slot' + (maps[t] ? ' filled' : '');
     el.innerHTML = maps[t]
-      ? `<img src="${maps[t].url}" alt=""><span class="name">${LABEL[t]}</span><button class="x" title="Remove">×</button>`
-      : `<span class="hint">Drop or click</span><span class="name">${LABEL[t]}</span>`;
+      ? `<img src="${maps[t].url}" alt=""><span class="name">${LABEL[t]}</span><button class="x" title="移除">×</button>`
+      : `<span class="hint">拖放或点击</span><span class="name">${LABEL[t]}</span>`;
     el.addEventListener('click', e => {
       if (e.target.classList.contains('x')) { setMap(t, null); build(true); return; }
       pickFor = t; $('file').click();
@@ -865,7 +859,7 @@ addEventListener('drop', e => {
   addFiles(e.dataTransfer.files, null);
 });
 
-// ---------- controls ----------
+// ---------- 控件绑定 ----------
 for (const [name, dir] of Object.entries(SAMPLES)) {
   const b = document.createElement('button');
   b.textContent = name;
@@ -920,16 +914,15 @@ bind('spec', 'spec', Number, false);
 $('sway').addEventListener('change', e => { P.sway = e.target.checked; });
 $('reset').addEventListener('click', resetView);
 
-// ---------- GLB export ----------
-// Writes the surfaces currently shown as one binary glTF: positions in the
-// scene's own units (metres for Nano Banana 3 depth), normals, and the picture
-// as vertex colours on an unlit material, so it opens looking like the photo.
-// Lights, balls and paint are not part of it.
+// ---------- 导出 GLB ----------
+// 将当前显示的表面导出为单个二进制 glTF 文件：坐标使用场景自身单位
+// （Nano Banana 3 深度为米），包含法线与无光照材质上的顶点色，打开时即呈现原图外观。
+// 灯光、球体和颜料不包含在导出结果中。
 async function exportGlb() {
   const shown = layers.filter(l => l.role !== 'fg' || P.showFg);
   if (!shown.length) return;
   const btn = $('exportGlb'), label = btn.textContent;
-  btn.disabled = true; btn.textContent = 'Exporting…';
+  btn.disabled = true; btn.textContent = '正在导出…';
   try {
     const { GLTFExporter } = await import('three/addons/exporters/GLTFExporter.js');
     const root = new THREE.Group(); root.name = 'scene';
@@ -940,7 +933,7 @@ async function exportGlb() {
       const src = l.surface.geometry, g = new THREE.BufferGeometry();
       g.setAttribute('position', src.attributes.position);
       g.setAttribute('normal', src.attributes.aNormal);
-      const c8 = src.attributes.aColor.array, col = new Float32Array(c8.length); // glTF vertex colours are linear
+      const c8 = src.attributes.aColor.array, col = new Float32Array(c8.length); // glTF 顶点色使用线性色彩空间
       for (let i = 0; i < c8.length; i++) col[i] = toLinear[c8[i]];
       g.setAttribute('color', new THREE.BufferAttribute(col, 3));
       g.setIndex(src.index);
@@ -956,7 +949,7 @@ async function exportGlb() {
     document.body.append(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 10000);
   } catch (e) {
-    console.error(e); alert('Export failed: ' + e.message);
+    console.error(e); alert('导出失败：' + e.message);
   }
   btn.disabled = false; btn.textContent = label;
 }

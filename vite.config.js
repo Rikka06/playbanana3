@@ -1,4 +1,4 @@
 import { defineConfig } from 'vite';
 
-// Relative base so the build works at any path (e.g. GitHub Pages /<repo>/).
+// 使用相对路径作为 base，确保构建产物可在任意路径（如 GitHub Pages /<repo>/）下正常运行。
 export default defineConfig({ base: './' });
